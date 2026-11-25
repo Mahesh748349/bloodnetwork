@@ -24,10 +24,10 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response && error.response.status === 401) {
-      // If token expired, clear and optionally redirect
-      if (localStorage.getItem('lifeflow_token')) {
+      const token = localStorage.getItem('lifeflow_token');
+      if (token && error.config?.headers?.Authorization === `Bearer ${token}`) {
         localStorage.removeItem('lifeflow_token');
-        localStorage.removeItem('lifeflow_user');
+        window.dispatchEvent(new Event('lifeflow-session-expired'));
       }
     }
     return Promise.reject(error);

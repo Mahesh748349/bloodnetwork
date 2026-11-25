@@ -36,6 +36,7 @@ export const DonorDashboard = () => {
   const [deferralInfo, setDeferralInfo] = useState(null);
   const [badges, setBadges] = useState([]);
   const [healthModalOpen, setHealthModalOpen] = useState(false);
+  const [screeningRequestId, setScreeningRequestId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [filterAllGroups, setFilterAllGroups] = useState(false);
   const [toggleLoading, setToggleLoading] = useState(false);
@@ -306,7 +307,7 @@ export const DonorDashboard = () => {
 
             {/* Health Pre-Screening Trigger Button */}
             <button
-              onClick={() => setHealthModalOpen(true)}
+              onClick={() => { setScreeningRequestId(null); setHealthModalOpen(true); }}
               className="px-4 py-3 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-2xl text-xs font-bold transition flex items-center gap-2 shrink-0"
             >
               <FileHeart className="w-4 h-4 text-rose-600" />
@@ -431,7 +432,13 @@ export const DonorDashboard = () => {
 
                 {/* Response Action Buttons */}
                 <div className="pt-3 border-t border-slate-100 space-y-2">
-                  {req.myResponse ? (
+                  {req.myResponse?.responseStatus === 'accepted' && !isDeferred && (
+                    <button type="button" className="text-xs font-bold text-rose-700"
+                      onClick={() => { setScreeningRequestId(req._id); setHealthModalOpen(true); }}>
+                      Health pre-check for this request
+                    </button>
+                  )}
+                  {req.myResponse && req.myResponse.responseStatus !== 'contacted' ? (
                     <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
                       <span className="text-slate-600">Your Response:</span>
                       <span
@@ -446,15 +453,13 @@ export const DonorDashboard = () => {
                         {req.myResponse.responseStatus}
                       </span>
                     </div>
-                  ) : isDeferred ? (
-                    <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs text-center font-medium">
-                      🔒 Ineligible during active deferral period
-                    </div>
                   ) : (
                     <div className="grid grid-cols-2 gap-2">
                       <button
+                        disabled={isDeferred || requiresReview || req.canAccept === false}
+                        title={req.canAccept === false ? 'Blood group does not match this request' : undefined}
                         onClick={() => openRespondModal(req, 'accepted')}
-                        className="py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs transition flex items-center justify-center gap-1 shadow-xs shadow-emerald-600/20"
+                        className="py-2 px-3 disabled:opacity-40 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs transition flex items-center justify-center gap-1 shadow-xs shadow-emerald-600/20"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         I Can Donate
@@ -621,10 +626,10 @@ export const DonorDashboard = () => {
       {/* Pre-Donation Health Screening Modal */}
       {healthModalOpen && (
         <HealthQuestionnaireForm
+          bloodRequestId={screeningRequestId}
           onClose={() => setHealthModalOpen(false)}
           onSuccess={() => {
-            setHealthModalOpen(false);
-            setActionSuccessMsg('Health Pre-Screening recorded successfully!');
+            setActionSuccessMsg('Health pre-screening recorded.');
           }}
         />
       )}

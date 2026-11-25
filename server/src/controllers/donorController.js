@@ -1,7 +1,7 @@
 const DonorProfile = require('../models/DonorProfile');
 const BloodRequest = require('../models/BloodRequest');
 const DonorResponse = require('../models/DonorResponse');
-const { findMatchingDonors } = require('../services/matchingService');
+const { findMatchingDonors, COMPATIBILITY_MATRIX } = require('../services/matchingService');
 
 /**
  * @route   GET /api/donors/me
@@ -196,17 +196,18 @@ const getNearbyRequests = async (req, res, next) => {
     // Query active requests
     const query = {
       status: { $in: activeStatuses },
-      requiredBy: { $gte: new Date(Date.now() - 24 * 60 * 60 * 1000) }, // Not expired long ago
+      requiredBy: { $gt: new Date() },
     };
 
     // Filter by matching blood group by default, but allow fetching all active if specified
     const { allBloodGroups } = req.query;
     if (!allBloodGroups || allBloodGroups === 'false') {
-      query.bloodGroup = profile.bloodGroup;
+      query.$or = [{ bloodGroup: profile.bloodGroup }, { _id: { $in: Object.keys(responsesMap) } }];
     }
 
     const requests = await BloodRequest.find(query)
-      .populate('requester', 'name email phone')
+      .select('-patientName -description -closureNotes')
+      .populate('requester', 'name')
       .sort({ urgency: -1, createdAt: -1 })
       .lean();
 
@@ -236,6 +237,7 @@ const getNearbyRequests = async (req, res, next) => {
         myResponse: responsesMap[reqItem._id.toString()] || null,
         distanceKm,
         isExactMatch: reqItem.bloodGroup === profile.bloodGroup,
+        canAccept: COMPATIBILITY_MATRIX[reqItem.bloodGroup]?.includes(profile.bloodGroup) ?? false,
       };
     });
 

@@ -1,5 +1,7 @@
 const DonorQuestionnaire = require('../models/DonorQuestionnaire');
-const DonorProfile = require('../models/DonorProfile');
+const BloodRequest = require('../models/BloodRequest');
+const DonationEvent = require('../models/DonationEvent');
+const { assertRequestAccess, assertOrganizationAccess, isPlatformAdmin } = require('../services/organizationService');
 const { logAction } = require('../services/auditService');
 
 /**
@@ -26,11 +28,18 @@ const submitQuestionnaire = async (req, res, next) => {
       consentToScreening,
     } = req.body;
 
-    if (!consentToScreening) {
+    if (consentToScreening !== true) {
       return res.status(400).json({
         success: false,
         message: 'You must confirm and consent to the health declaration questionnaire.',
       });
+    }
+
+    if (bloodRequestId && !(await BloodRequest.exists({ _id: bloodRequestId }))) {
+      return res.status(404).json({ success: false, message: 'Blood request not found.' });
+    }
+    if (donationEventId && !(await DonationEvent.exists({ _id: donationEventId, donorId: req.user.id }))) {
+      return res.status(404).json({ success: false, message: 'Donation event not found.' });
     }
 
     // Automated clinical safety pre-screening
@@ -71,7 +80,7 @@ const submitQuestionnaire = async (req, res, next) => {
       bloodPressureSystolic: bloodPressureSystolic ? Number(bloodPressureSystolic) : null,
       bloodPressureDiastolic: bloodPressureDiastolic ? Number(bloodPressureDiastolic) : null,
       hemoglobinSelfReport: hemoglobinSelfReport ? Number(hemoglobinSelfReport) : null,
-      lastMealHoursAgo: lastMealHoursAgo ? Number(lastMealHoursAgo) : null,
+      lastMealHoursAgo: lastMealHoursAgo == null ? null : Number(lastMealHoursAgo),
       alcoholLast24h: Boolean(alcoholLast24h),
       tattooPiercingLast6m: Boolean(tattooPiercingLast6m),
       pregnantOrRecentBirth: Boolean(pregnantOrRecentBirth),
@@ -84,7 +93,7 @@ const submitQuestionnaire = async (req, res, next) => {
       success: true,
       message:
         screeningResult === 'passed'
-          ? 'Health questionnaire cleared successfully. You are pre-cleared for donation!'
+          ? 'Your questionnaire was recorded. Hospital staff will confirm eligibility at the collection site.'
           : 'Health questionnaire flagged for clinical review prior to collection.',
       screeningResult,
       flaggedReasons,
@@ -123,6 +132,9 @@ const getMyQuestionnaires = async (req, res, next) => {
  */
 const getQuestionnaireByRequest = async (req, res, next) => {
   try {
+    const bloodRequest = await BloodRequest.findById(req.params.requestId);
+    if (!bloodRequest) return res.status(404).json({ success: false, message: 'Blood request not found.' });
+    assertRequestAccess(req.user, bloodRequest);
     const questionnaires = await DonorQuestionnaire.find({
       bloodRequestId: req.params.requestId,
     })
@@ -162,6 +174,16 @@ const reviewQuestionnaire = async (req, res, next) => {
       });
     }
 
+    if (!isPlatformAdmin(req.user)) {
+      if (questionnaire.bloodRequestId) {
+        const bloodRequest = await BloodRequest.findById(questionnaire.bloodRequestId);
+        if (!bloodRequest) return res.status(404).json({ success: false, message: 'Blood request not found.' });
+        assertRequestAccess(req.user, bloodRequest);
+      } else {
+        const donation = questionnaire.donationEventId && await DonationEvent.findById(questionnaire.donationEventId);
+        assertOrganizationAccess(req.user, donation?.organizationId, 'review this questionnaire');
+      }
+    }
     questionnaire.screeningResult = decision;
     questionnaire.reviewedByStaff = req.user.id;
     questionnaire.reviewedAt = new Date();

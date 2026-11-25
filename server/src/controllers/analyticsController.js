@@ -1,4 +1,5 @@
 const Organization = require('../models/Organization');
+const { assertOrganizationAccess } = require('../services/organizationService');
 const DonorProfile = require('../models/DonorProfile');
 const DonationEvent = require('../models/DonationEvent');
 const BloodRequest = require('../models/BloodRequest');
@@ -173,6 +174,7 @@ const getBloodGroupShortageAlerts = async (req, res, next) => {
 const getOrganizationStats = async (req, res, next) => {
   try {
     const orgId = req.params.orgId;
+    assertOrganizationAccess(req.user, orgId, 'view analytics');
     const organization = await Organization.findById(orgId);
     if (!organization) {
       return res.status(404).json({ success: false, message: 'Organization not found' });

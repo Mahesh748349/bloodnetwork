@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { questionnaireService } from '../services/questionnaireService';
 import { requestService } from '../services/requestService';
 import { BloodGroupBadge } from '../components/BloodGroupBadge';
 import { StatusBadge, UrgencyBadge } from '../components/StatusBadge';
@@ -14,7 +15,7 @@ import {
   Users,
   CheckCircle2,
   XCircle,
-  AlertTriangle,
+  AlertCircle,
   Send,
   ArrowLeft,
   Activity,
@@ -27,11 +28,15 @@ import {
 export const RequestDetailsPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, isDonor } = useAuth();
+  const dashboardPath = isDonor ? '/donor' : '/requester';
 
   const [request, setRequest] = useState(null);
   const [responses, setResponses] = useState([]);
   const [matchedDonors, setMatchedDonors] = useState([]);
+  const [screenings, setScreenings] = useState([]);
+  const [screeningError, setScreeningError] = useState('');
+  const [reviewing, setReviewing] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -87,12 +92,24 @@ export const RequestDetailsPage = () => {
   const fetchRequestDetails = async () => {
     try {
       setLoading(true);
+      setError('');
+      setMatchedDonors([]);
+      setScreenings([]);
+      setScreeningError('');
       const res = await requestService.getRequestById(id);
       if (res.success) {
         setRequest(res.bloodRequest);
         setResponses(res.responses || []);
 
         // Load nearby matched donors for this request
+        if (isDonor) return;
+        try {
+          const result = await questionnaireService.getQuestionnaireByRequest(id);
+          setScreenings(result.questionnaires);
+        } catch (err) {
+          setScreeningError(err.response?.data?.message || 'Could not load donor questionnaires.');
+        }
+        if (['fulfilled', 'cancelled'].includes(res.bloodRequest.status)) return;
         try {
           const matchRes = await requestService.getMatchedDonorsForRequest(id, { radiusKm: 40 });
           if (matchRes.success) {
@@ -158,8 +175,24 @@ export const RequestDetailsPage = () => {
     }
   };
 
+  const reviewScreening = async (questionnaireId, decision) => {
+    setReviewing(questionnaireId);
+    setScreeningError('');
+    try {
+      const { questionnaire } = await questionnaireService.reviewQuestionnaire(questionnaireId, { decision });
+      setScreenings((previous) => previous.map((entry) => entry._id === questionnaireId
+        ? { ...entry, screeningResult: questionnaire.screeningResult, reviewedAt: questionnaire.reviewedAt }
+        : entry));
+    } catch (err) {
+      setScreeningError(err.response?.data?.message || 'Could not save the screening review.');
+    } finally {
+      setReviewing(null);
+    }
+  };
+
   const isOwnerOrAdmin =
-    request && (isAdmin || request.requester?._id?.toString() === user?._id?.toString());
+    request && !isDonor && (isAdmin || request.requester?._id === user?.id ||
+      (user?.organizationId && request.organizationId === user.organizationId));
 
   if (loading) {
     return (
@@ -176,7 +209,7 @@ export const RequestDetailsPage = () => {
         <h2 className="text-xl font-bold text-slate-900">Request Not Found</h2>
         <p className="text-xs text-slate-600">{error || 'This blood request could not be located.'}</p>
         <Link
-          to="/requester"
+          to={dashboardPath}
           className="inline-block px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-bold"
         >
           Return to Dashboard
@@ -192,7 +225,7 @@ export const RequestDetailsPage = () => {
       {/* Back and Refresh Header */}
       <div className="flex items-center justify-between">
         <button
-          onClick={() => navigate(-1)}
+          onClick={() => navigate(dashboardPath)}
           className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-slate-900 transition"
         >
           <ArrowLeft className="w-4 h-4" />
@@ -493,6 +526,11 @@ export const RequestDetailsPage = () => {
                           <div className="space-y-0.5 text-2xs">
                             <div className="font-bold text-slate-900">{resp.donor?.phone || 'Phone verified'}</div>
                             <div className="text-slate-600">{resp.donor?.email}</div>
+                            {resp.donor?._id && request.organizationId && (
+                              <Link className="font-bold text-rose-700" to={{ pathname: '/requester', search: new URLSearchParams({
+                                donorId: resp.donor._id, requestId: request._id, organizationId: request.organizationId,
+                              }).toString() }}>Record donation</Link>
+                            )}
                           </div>
                         ) : (
                           <span className="text-slate-600 italic">Disclosed on accept</span>
@@ -518,6 +556,34 @@ export const RequestDetailsPage = () => {
           </p>
         )}
       </div>
+
+      {isOwnerOrAdmin && <section className="rounded-3xl border border-slate-200 bg-white p-6 space-y-3">
+        <h2 className="font-bold">Donor questionnaires</h2>
+        {screeningError && <p role="alert" className="text-sm text-rose-700">{screeningError}</p>}
+        {!screeningError && screenings.length === 0 && <p className="text-sm text-slate-600">No questionnaires submitted for this request.</p>}
+        {screenings.map((entry) => <details key={entry._id} className="rounded-xl border border-slate-200 p-3 text-sm">
+          <summary className="cursor-pointer font-semibold">
+            {entry.donorId?.name || 'Donor'} · {entry.screeningResult}{entry.reviewedAt ? ' (reviewed)' : ''}
+          </summary>
+          <div className="mt-3 space-y-2">
+            {entry.flaggedReasons.map((reason, index) => <p key={index}>{reason}</p>)}
+            {entry.recentMedications?.onMedications && <p>Medication reported {entry.recentMedications.details}</p>}
+            {entry.recentTravel?.hasTraveled && <p>Travel reported {entry.recentTravel.countries}</p>}
+            {entry.weightKg != null && <p>Weight {entry.weightKg} kg</p>}
+            {entry.hemoglobinSelfReport != null && <p>Self-reported hemoglobin {entry.hemoglobinSelfReport} g/dL</p>}
+            {entry.bloodPressureSystolic != null && entry.bloodPressureDiastolic != null && (
+              <p>Self-reported blood pressure {entry.bloodPressureSystolic}/{entry.bloodPressureDiastolic}</p>
+            )}
+            {entry.lastMealHoursAgo != null && <p>Last meal {entry.lastMealHoursAgo} hours ago</p>}
+            <div className="flex gap-3 pt-2">
+              <button type="button" disabled={reviewing === entry._id} onClick={() => reviewScreening(entry._id, 'passed')}
+                className="rounded-lg bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-800">Mark passed</button>
+              <button type="button" disabled={reviewing === entry._id} onClick={() => reviewScreening(entry._id, 'deferred')}
+                className="rounded-lg bg-amber-50 px-3 py-1.5 font-semibold text-amber-800">Mark screening deferred</button>
+            </div>
+          </div>
+        </details>)}
+      </section>}
 
       {/* Lifecycle Status Modal */}
       <Modal

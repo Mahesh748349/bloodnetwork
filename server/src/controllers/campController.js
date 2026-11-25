@@ -1,5 +1,6 @@
 const DonationCamp = require('../models/DonationCamp');
 const Organization = require('../models/Organization');
+const { assertOrganizationAccess, assertOrganizationActive, canAccessOrganization } = require('../services/organizationService');
 const { logAction } = require('../services/auditService');
 
 /**
@@ -48,6 +49,13 @@ const createCamp = async (req, res, next) => {
       });
     }
 
+    await assertOrganizationActive(orgId);
+    const start = new Date(scheduledDate);
+    const end = endDate ? new Date(endDate) : new Date(start.getTime() + 8 * 3600 * 1000);
+    if (!(start > new Date()) || !(end > start)) {
+      return res.status(400).json({ success: false, message: 'Schedule the camp in the future with an end time after its start.' });
+    }
+
     const defaultCoords =
       Array.isArray(coordinates) && coordinates.length === 2
         ? [Number(coordinates[0]), Number(coordinates[1])]
@@ -66,8 +74,8 @@ const createCamp = async (req, res, next) => {
           coordinates: defaultCoords,
         },
       },
-      scheduledDate: new Date(scheduledDate),
-      endDate: endDate ? new Date(endDate) : new Date(new Date(scheduledDate).getTime() + 8 * 3600 * 1000),
+      scheduledDate: start,
+      endDate: end,
       targetUnits: Number(targetUnits) || 50,
       organizerContact: organizerContact || '',
       broadcastRadius: Number(broadcastRadius) || 30,
@@ -106,6 +114,7 @@ const getCamps = async (req, res, next) => {
 
     if (status !== 'all') {
       filter.status = status;
+      if (status === 'upcoming') filter.scheduledDate = { $gt: new Date() };
     }
     if (organizationId) {
       filter.organizationId = organizationId;
@@ -120,9 +129,10 @@ const getCamps = async (req, res, next) => {
       const isRegistered = camp.registeredDonors.some(
         (id) => id.toString() === req.user.id.toString()
       );
+      const { registeredDonors, ...details } = camp.toObject();
       return {
-        ...camp.toObject(),
-        registeredCount: camp.registeredDonors.length,
+        ...details,
+        registeredCount: registeredDonors.length,
         isRegistered,
       };
     });
@@ -145,22 +155,24 @@ const getCamps = async (req, res, next) => {
 const getCampById = async (req, res, next) => {
   try {
     const camp = await DonationCamp.findById(req.params.id)
-      .populate('organizationId', 'name address contactInformation')
-      .populate('registeredDonors', 'name email phone');
+      .populate('organizationId', 'name address contactInformation');
 
     if (!camp) {
       return res.status(404).json({ success: false, message: 'Donation camp not found' });
     }
 
-    const isRegistered = camp.registeredDonors.some(
-      (d) => d._id.toString() === req.user.id.toString()
-    );
+    const isRegistered = camp.registeredDonors.some((id) => id.equals(req.user._id));
+    if (canAccessOrganization(req.user, camp.organizationId?._id)) {
+      await camp.populate('registeredDonors', 'name email phone');
+    }
+    const { registeredDonors, ...details } = camp.toObject();
 
     return res.status(200).json({
       success: true,
       camp: {
-        ...camp.toObject(),
-        registeredCount: camp.registeredDonors.length,
+        ...details,
+        ...(canAccessOrganization(req.user, camp.organizationId?._id) && { registeredDonors }),
+        registeredCount: registeredDonors.length,
         isRegistered,
       },
     });
@@ -181,27 +193,29 @@ const registerForCamp = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Donation camp not found' });
     }
 
-    if (camp.status !== 'upcoming') {
+    if (camp.status !== 'upcoming' || camp.scheduledDate <= new Date()) {
       return res.status(400).json({
         success: false,
         message: 'Cannot register for a camp that is not currently upcoming.',
       });
     }
 
-    if (camp.registeredDonors.includes(req.user.id)) {
+    const updated = await DonationCamp.findOneAndUpdate(
+      { _id: camp._id, status: 'upcoming', scheduledDate: { $gt: new Date() }, registeredDonors: { $ne: req.user._id } },
+      { $addToSet: { registeredDonors: req.user._id } },
+      { returnDocument: 'after' }
+    );
+    if (!updated) {
       return res.status(400).json({
         success: false,
-        message: 'You are already registered for this blood donation camp.',
+        message: 'Registration has closed or you are already registered.'
       });
     }
-
-    camp.registeredDonors.push(req.user.id);
-    await camp.save();
 
     return res.status(200).json({
       success: true,
       message: `Successfully registered for "${camp.campName}". Thank you for your commitment!`,
-      registeredCount: camp.registeredDonors.length,
+      registeredCount: updated.registeredDonors.length,
     });
   } catch (error) {
     next(error);
@@ -215,15 +229,11 @@ const registerForCamp = async (req, res, next) => {
  */
 const unregisterFromCamp = async (req, res, next) => {
   try {
-    const camp = await DonationCamp.findById(req.params.id);
+    const camp = await DonationCamp.findByIdAndUpdate(req.params.id,
+      { $pull: { registeredDonors: req.user._id } }, { returnDocument: 'after' });
     if (!camp) {
       return res.status(404).json({ success: false, message: 'Donation camp not found' });
     }
-
-    camp.registeredDonors = camp.registeredDonors.filter(
-      (id) => id.toString() !== req.user.id.toString()
-    );
-    await camp.save();
 
     return res.status(200).json({
       success: true,
@@ -248,6 +258,10 @@ const updateCampStatus = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Donation camp not found' });
     }
 
+    assertOrganizationAccess(req.user, camp.organizationId, 'update this camp');
+    if (!DonationCamp.schema.path('status').enumValues.includes(status)) {
+      return res.status(400).json({ success: false, message: 'Select a valid camp status.' });
+    }
     camp.status = status;
     await camp.save();
 

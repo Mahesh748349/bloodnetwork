@@ -10,11 +10,11 @@ export const HealthQuestionnaireForm = ({ onClose, onSuccess, bloodRequestId = n
     recentMedicationsDetails: '',
     recentTravel: false,
     recentTravelCountries: '',
-    weightKg: 65,
-    bloodPressureSystolic: 120,
-    bloodPressureDiastolic: 80,
-    hemoglobinSelfReport: 14.0,
-    lastMealHoursAgo: 3,
+    weightKg: '',
+    bloodPressureSystolic: '',
+    bloodPressureDiastolic: '',
+    hemoglobinSelfReport: '',
+    lastMealHoursAgo: '',
     alcoholLast24h: false,
     tattooPiercingLast6m: false,
     pregnantOrRecentBirth: false,
@@ -61,7 +61,7 @@ export const HealthQuestionnaireForm = ({ onClose, onSuccess, bloodRequestId = n
         bloodPressureSystolic: Number(formData.bloodPressureSystolic),
         bloodPressureDiastolic: Number(formData.bloodPressureDiastolic),
         hemoglobinSelfReport: Number(formData.hemoglobinSelfReport),
-        lastMealHoursAgo: Number(formData.lastMealHoursAgo),
+        lastMealHoursAgo: formData.lastMealHoursAgo === '' ? null : Number(formData.lastMealHoursAgo),
         alcoholLast24h: formData.alcoholLast24h,
         tattooPiercingLast6m: formData.tattooPiercingLast6m,
         pregnantOrRecentBirth: formData.pregnantOrRecentBirth,
@@ -117,7 +117,7 @@ export const HealthQuestionnaireForm = ({ onClose, onSuccess, bloodRequestId = n
 
             <h4 className="text-xl font-bold text-slate-900">
               {result.screeningResult === 'passed'
-                ? 'Pre-Donation Clearance Approved!'
+                ? 'Pre-Screening Recorded'
                 : 'Clinical Review Flagged'}
             </h4>
 
@@ -144,8 +144,7 @@ export const HealthQuestionnaireForm = ({ onClose, onSuccess, bloodRequestId = n
         ) : (
           <form onSubmit={handleSubmit} className="mt-4 space-y-4 text-xs text-slate-700">
             <p className="text-slate-500 text-xs">
-              This digital pre-screening questionnaire follows standard National Blood Transfusion
-              Council guidelines to protect both you and the recipient.
+              Share your current information for the hospital's pre-screening process.
             </p>
 
             {/* Screening Questions Grid */}

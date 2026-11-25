@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, Circle, useMap } from 'react-leaflet';
+import React, { useEffect } from 'react';
+import { MapContainer, TileLayer, Marker, Popup, Circle, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 
 // Custom sharp DivIcons for Hospital and Donor markers
@@ -36,11 +36,15 @@ const createDonorIcon = (bloodGroup) => {
 // Component to adjust map view when center or markers change
 const RecenterView = ({ center, zoom }) => {
   const map = useMap();
+  const [lat, lng] = center;
   useEffect(() => {
-    if (center && center[0] && center[1]) {
-      map.setView(center, zoom || 12);
-    }
-  }, [center, zoom, map]);
+    map.setView([lat, lng], zoom);
+  }, [lat, lng, zoom, map]);
+  return null;
+};
+
+const MapClickHandler = ({ onClick }) => {
+  useMapEvents({ click: ({ latlng }) => onClick([latlng.lng, latlng.lat]) });
   return null;
 };
 
@@ -55,7 +59,7 @@ export const LeafletMap = ({
 }) => {
   // Leaflet expects [lat, lng]
   const validCenter =
-    Array.isArray(center) && center.length === 2 && !isNaN(center[0]) && !isNaN(center[1])
+    Array.isArray(center) && center.length === 2 && center.every(Number.isFinite)
       ? center
       : [12.9716, 77.5946];
 
@@ -68,6 +72,7 @@ export const LeafletMap = ({
         style={{ height: '100%', width: '100%' }}
       >
         <RecenterView center={validCenter} zoom={zoom} />
+        {onMapClick && <MapClickHandler onClick={onMapClick} />}
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -89,7 +94,7 @@ export const LeafletMap = ({
         )}
 
         {/* Hospital collection center marker */}
-        {hospitalMarker && hospitalMarker.lat && hospitalMarker.lng && (
+        {hospitalMarker && Number.isFinite(hospitalMarker.lat) && Number.isFinite(hospitalMarker.lng) && (
           <Marker
             position={[hospitalMarker.lat, hospitalMarker.lng]}
             icon={createHospitalIcon()}
@@ -121,7 +126,7 @@ export const LeafletMap = ({
             lat = d.coordinates[1];
           }
 
-          if (!lat || !lng) return null;
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
 
           return (
             <Marker

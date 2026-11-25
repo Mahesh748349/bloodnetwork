@@ -17,6 +17,7 @@ export const DonationCampsPage = () => {
   const { user } = useAuth();
   const [camps, setCamps] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [actionLoading, setActionLoading] = useState(null);
 
@@ -31,21 +32,21 @@ export const DonationCampsPage = () => {
     organizerContact: '',
   });
 
-  const isHospitalStaffOrAdmin =
+  const canManageCamps =
     user?.role === 'hospital_admin' ||
-    user?.role === 'hospital_staff' ||
     user?.role === 'admin' ||
     user?.role === 'platform_admin';
 
   const loadCamps = async () => {
     try {
       setLoading(true);
-      const res = await campService.getCamps({ status: 'upcoming' });
+      setError('');
+      const res = await campService.getCamps({ status: canManageCamps ? 'all' : 'upcoming' });
       if (res.success) {
         setCamps(res.camps || []);
       }
     } catch (err) {
-      console.error('Error fetching donation camps:', err);
+      setError(err.response?.data?.message || 'Could not load donation camps.');
     } finally {
       setLoading(false);
     }
@@ -53,7 +54,7 @@ export const DonationCampsPage = () => {
 
   useEffect(() => {
     loadCamps();
-  }, []);
+  }, [canManageCamps]);
 
   const handleRegister = async (campId) => {
     try {
@@ -83,6 +84,18 @@ export const DonationCampsPage = () => {
     }
   };
 
+  const changeStatus = async (id, status) => {
+    setActionLoading(id);
+    try {
+      await campService.updateCampStatus(id, status);
+      await loadCamps();
+    } catch (err) {
+      setError(err.response?.data?.message || 'Could not update the camp.');
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
   const handleCreateSubmit = async (e) => {
     e.preventDefault();
     try {
@@ -98,6 +111,7 @@ export const DonationCampsPage = () => {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+      {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -105,7 +119,7 @@ export const DonationCampsPage = () => {
             <Calendar className="w-3.5 h-3.5" /> Community Outreach
           </div>
           <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-            Upcoming Blood Donation Camps
+            {canManageCamps ? 'Blood Donation Camps' : 'Upcoming Blood Donation Camps'}
           </h1>
           <p className="text-xs text-slate-500 mt-1">
             Sign up to donate at mobile blood donation drives or university campus camps organized
@@ -113,7 +127,7 @@ export const DonationCampsPage = () => {
           </p>
         </div>
 
-        {isHospitalStaffOrAdmin && (
+        {canManageCamps && (
           <button
             onClick={() => setShowCreateModal(true)}
             className="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-md shadow-rose-600/20 flex items-center gap-2 transition shrink-0"
@@ -217,6 +231,13 @@ export const DonationCampsPage = () => {
                     Contact: {camp.organizerContact || 'Blood Bank Desk'}
                   </div>
 
+                  {canManageCamps && (user.role !== 'hospital_admin' || camp.organizationId?._id === user.organizationId) && (
+                    <select aria-label={`Status for ${camp.campName}`} value={camp.status}
+                      disabled={actionLoading === camp._id} onChange={(event) => changeStatus(camp._id, event.target.value)}
+                      className="rounded-lg border border-slate-300 bg-white p-2 text-xs">
+                      {['upcoming', 'ongoing', 'completed', 'cancelled'].map((status) => <option key={status}>{status}</option>)}
+                    </select>
+                  )}
                   {user?.role === 'donor' && (
                     <div>
                       {isRegistered ? (
@@ -225,7 +246,7 @@ export const DonationCampsPage = () => {
                           disabled={actionLoading === camp._id}
                           className="px-3.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5"
                         >
-                          <CheckCircle className="w-3.5 h-3.5" /> Registered
+                          <CheckCircle className="w-3.5 h-3.5" /> Cancel registration
                         </button>
                       ) : (
                         <button

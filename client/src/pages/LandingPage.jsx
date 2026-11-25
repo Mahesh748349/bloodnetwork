@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useAuth, getDashboardPath } from '../context/AuthContext';
 import { requestService } from '../services/requestService';
 import { BloodGroupBadge } from '../components/BloodGroupBadge';
 import { StatusBadge, UrgencyBadge } from '../components/StatusBadge';
@@ -24,18 +24,18 @@ export const LandingPage = () => {
   const navigate = useNavigate();
   const [recentRequests, setRecentRequests] = useState([]);
   const [loadingRequests, setLoadingRequests] = useState(true);
+  const [feedError, setFeedError] = useState(false);
   const [demoLoginLoading, setDemoLoginLoading] = useState(false);
 
   useEffect(() => {
     const fetchPublicRequests = async () => {
       try {
-        // Fetch active requests
-        const res = await requestService.getRequests({ status: 'open' });
+        const res = await requestService.getPublicFeed();
         if (res.success) {
           setRecentRequests(res.requests.slice(0, 3));
         }
-      } catch (err) {
-        console.warn('Could not load public requests', err);
+      } catch {
+        setFeedError(true);
       } finally {
         setLoadingRequests(false);
       }
@@ -48,9 +48,7 @@ export const LandingPage = () => {
       setDemoLoginLoading(true);
       const res = await login({ email, password });
       if (res.success) {
-        if (res.user.role === 'admin') navigate('/admin');
-        else if (res.user.role === 'requester') navigate('/requester');
-        else navigate('/donor');
+        navigate(getDashboardPath(res.user.role));
       }
     } catch (err) {
       console.error(err);
@@ -111,13 +109,7 @@ export const LandingPage = () => {
                   </>
                 ) : (
                   <Link
-                    to={
-                      user.role === 'admin'
-                        ? '/admin'
-                        : user.role === 'requester'
-                        ? '/requester'
-                        : '/donor'
-                    }
+                    to={getDashboardPath(user.role)}
                     className="px-6 py-3.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold shadow-lg transition flex items-center gap-2"
                   >
                     Go to {user.role.toUpperCase()} Dashboard
@@ -299,7 +291,7 @@ export const LandingPage = () => {
         ) : (
           <div className="text-center py-12 bg-white rounded-2xl border border-dashed border-slate-200 p-6">
             <Heart className="w-10 h-10 text-rose-400 mx-auto mb-2" />
-            <p className="text-sm font-semibold text-slate-700">No active emergency requests open</p>
+            <p className="text-sm font-semibold text-slate-700">{feedError ? 'Could not load the emergency feed.' : 'No active emergency requests open'}</p>
             <p className="text-xs text-slate-600 mt-1">Hospital reserves are currently stable.</p>
           </div>
         )}

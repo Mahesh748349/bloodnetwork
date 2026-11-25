@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useAuth, getDashboardPath } from '../context/AuthContext';
 import { Droplet, Lock, Mail, AlertCircle, ArrowRight } from 'lucide-react';
 
 export const LoginPage = () => {
@@ -13,7 +13,7 @@ export const LoginPage = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const from = location.state?.from?.pathname;
+  const from = location.state?.from;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -23,15 +23,7 @@ export const LoginPage = () => {
     try {
       const res = await login({ email, password });
       if (res.success) {
-        if (from) {
-          navigate(from, { replace: true });
-        } else if (res.user.role === 'admin') {
-          navigate('/admin');
-        } else if (res.user.role === 'requester') {
-          navigate('/requester');
-        } else {
-          navigate('/donor');
-        }
+        navigate(from || getDashboardPath(res.user.role), { replace: true });
       }
     } catch (err) {
       setError(err.response?.data?.message || 'Login failed. Please verify credentials.');

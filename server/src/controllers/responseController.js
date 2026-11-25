@@ -1,7 +1,8 @@
 const DonorResponse = require('../models/DonorResponse');
 const BloodRequest = require('../models/BloodRequest');
 const DonorProfile = require('../models/DonorProfile');
-const User = require('../models/User');
+const { COMPATIBILITY_MATRIX } = require('../services/matchingService');
+const { assertRequestAccess } = require('../services/organizationService');
 const { sendNotification } = require('../services/notificationService');
 const { evaluateDonorEligibility } = require('../services/deferralService');
 
@@ -31,13 +32,14 @@ const respondToRequest = async (req, res, next) => {
       });
     }
 
-    if (['fulfilled', 'cancelled'].includes(bloodRequest.status)) {
+    if (['fulfilled', 'cancelled'].includes(bloodRequest.status) || bloodRequest.requiredBy <= new Date()) {
       return res.status(400).json({
         success: false,
-        message: `Cannot respond to a request that is already ${bloodRequest.status}`,
+        message: 'This request is closed or its deadline has passed.',
       });
     }
 
+    const donorProfile = await DonorProfile.findOne({ user: req.user.id });
     // If accepting, enforce active deferral check
     if (responseStatus === 'accepted') {
       const eligibility = await evaluateDonorEligibility(req.user.id);
@@ -48,9 +50,10 @@ const respondToRequest = async (req, res, next) => {
           eligibility,
         });
       }
+      if (!COMPATIBILITY_MATRIX[bloodRequest.bloodGroup]?.includes(donorProfile?.bloodGroup)) {
+        return res.status(400).json({ success: false, message: 'Your blood group does not match this request.' });
+      }
     }
-
-    const donorProfile = await DonorProfile.findOne({ user: req.user.id });
 
     // Upsert or update existing response
     let donorResponse = await DonorResponse.findOne({
@@ -128,14 +131,7 @@ const getRequestResponses = async (req, res, next) => {
       });
     }
 
-    const isOwner = bloodRequest.requester.toString() === req.user.id;
-    const isAdmin = req.user.role === 'admin';
-    if (!isOwner && !isAdmin) {
-      return res.status(403).json({
-        success: false,
-        message: 'Not authorized to view responses for this request',
-      });
-    }
+    assertRequestAccess(req.user, bloodRequest);
 
     const responses = await DonorResponse.find({ bloodRequest: req.params.id })
       .populate('donor', 'name email phone status')
@@ -162,7 +158,8 @@ const getMyResponses = async (req, res, next) => {
     const responses = await DonorResponse.find({ donor: req.user.id })
       .populate({
         path: 'bloodRequest',
-        populate: { path: 'requester', select: 'name email phone' },
+        select: '-patientName -description -closureNotes',
+        populate: { path: 'requester', select: 'name' },
       })
       .sort({ createdAt: -1 });
 

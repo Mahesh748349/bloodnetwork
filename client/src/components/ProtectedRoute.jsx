@@ -1,6 +1,6 @@
 import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useAuth, getDashboardPath } from '../context/AuthContext';
 import { ShieldAlert } from 'lucide-react';
 
 export const ProtectedRoute = ({ children, allowedRoles = [] }) => {
@@ -34,13 +34,7 @@ export const ProtectedRoute = ({ children, allowedRoles = [] }) => {
             Your current role (<strong>{user.role}</strong>) does not have authorization to view this coordination resource.
           </p>
           <a
-            href={
-              user.role === 'admin'
-                ? '/admin'
-                : user.role === 'requester'
-                ? '/requester'
-                : '/donor'
-            }
+            href={getDashboardPath(user.role)}
             className="inline-block px-5 py-2.5 bg-slate-900 text-white rounded-xl text-sm font-semibold hover:bg-slate-800 transition"
           >
             Go to Your Dashboard

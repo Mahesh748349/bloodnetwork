@@ -11,6 +11,11 @@ export const requestService = {
     return response.data;
   },
 
+  getPublicFeed: async () => {
+    const response = await api.get('/requests/public-feed');
+    return response.data;
+  },
+
   getRequestById: async (id) => {
     const response = await api.get(`/requests/${id}`);
     return response.data;

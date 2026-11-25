@@ -24,7 +24,6 @@ const register = async (req, res, next) => {
       password,
       role = 'donor',
       phone = '',
-      organizationId = null,
       // Donor specific fields
       bloodGroup,
       coordinates, // [longitude, latitude]
@@ -54,18 +53,12 @@ const register = async (req, res, next) => {
       });
     }
 
-    // Role validation: prevent unauthorized admin creation unless explicit secret key or first user
-    let userRole = role;
-    if (userRole === 'admin' || userRole === 'platform_admin') {
-      const adminCount = await User.countDocuments({ role: { $in: ['admin', 'platform_admin'] } });
-      const adminKey = req.body.adminSecretKey || req.headers['x-admin-key'];
-      const expectedKey = process.env.ADMIN_INVITE_KEY || 'admin_emergency_2026';
-      if (adminCount > 0 && adminKey !== expectedKey) {
-        return res.status(403).json({
-          success: false,
-          message: 'Invalid administrative registration key',
-        });
-      }
+    const allowedRoles = ['donor', 'requester'];
+    const adminInvite = process.env.ADMIN_INVITE_KEY;
+    const requestedKey = req.body.adminSecretKey || req.headers['x-admin-key'];
+    const isInvitedAdmin = ['admin', 'platform_admin'].includes(role) && adminInvite && requestedKey === adminInvite;
+    if (!allowedRoles.includes(role) && !isInvitedAdmin) {
+      return res.status(403).json({ success: false, message: 'Choose donor or requester for public registration.' });
     }
 
     // Create user
@@ -73,15 +66,14 @@ const register = async (req, res, next) => {
       name,
       email: email.toLowerCase(),
       password,
-      role: userRole,
+      role,
       phone,
-      organizationId: organizationId || null,
     });
 
     let donorProfile = null;
 
     // If role is donor, create DonorProfile
-    if (userRole === 'donor') {
+    if (role === 'donor') {
       const defaultCoordinates =
         Array.isArray(coordinates) && coordinates.length === 2
           ? [Number(coordinates[0]), Number(coordinates[1])]

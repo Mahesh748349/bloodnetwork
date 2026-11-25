@@ -245,6 +245,7 @@ export const DonorProfilePage = () => {
           <div className="pt-2">
             <LeafletMap
               center={[coordinates[1], coordinates[0]]} // Leaflet uses [lat, lng]
+              onMapClick={setCoordinates}
               zoom={13}
               height="200px"
               donors={[

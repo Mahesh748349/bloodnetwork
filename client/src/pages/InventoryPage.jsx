@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { organizationService } from '../services/organizationService';
+import { Modal } from '../components/Modal';
 import { inventoryService } from '../services/inventoryService';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -23,7 +25,14 @@ const COMPONENT_TYPES = [
 ];
 
 export const InventoryPage = () => {
-  const { user } = useAuth();
+  const { user, isAdmin } = useAuth();
+  const canEdit = isAdmin || user?.role === 'hospital_admin';
+  const [organizations, setOrganizations] = useState([]);
+  const [organizationId, setOrganizationId] = useState(user?.organizationId || '');
+  const [error, setError] = useState('');
+  const [editing, setEditing] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [filterStatus, setFilterStatus] = useState('all');
   const [inventory, setInventory] = useState([]);
   const [summary, setSummary] = useState({});
   const [lowStockAlerts, setLowStockAlerts] = useState([]);
@@ -41,27 +50,44 @@ export const InventoryPage = () => {
     notes: '',
   });
 
+  useEffect(() => {
+    if (!isAdmin) return;
+    organizationService.getAllOrganizations().then(({ organizations: result }) => {
+      setOrganizations(result);
+      setOrganizationId((current) => current || result.find((org) => org.status === 'active')?._id || '');
+    }).catch((err) => setError(err.response?.data?.message || 'Could not load hospitals.'));
+  }, [isAdmin]);
+
   const loadData = async () => {
+    if (!organizationId) {
+      setLoading(false);
+      return;
+    }
+    setError('');
     try {
       setLoading(true);
-      const params = {};
+      const params = { organizationId, status: filterStatus };
       if (filterGroup) params.bloodGroup = filterGroup;
       if (filterComponent) params.componentType = filterComponent;
 
-      const [invRes, alertRes] = await Promise.all([
+      const [invRes, alertRes, totals] = await Promise.all([
         inventoryService.getInventory(params),
-        inventoryService.getLowStock(),
+        inventoryService.getLowStock({ organizationId }),
+        inventoryService.getInventory({ organizationId }),
       ]);
 
       if (invRes.success) {
         setInventory(invRes.inventory || []);
-        setSummary(invRes.summary || {});
+        setSummary(totals.summary || {});
       }
       if (alertRes.success) {
         setLowStockAlerts(alertRes.alerts || []);
       }
     } catch (err) {
-      console.error('Error fetching inventory:', err);
+      setInventory([]);
+      setSummary({});
+      setLowStockAlerts([]);
+      setError(err.response?.data?.message || 'Could not load inventory.');
     } finally {
       setLoading(false);
     }
@@ -69,18 +95,32 @@ export const InventoryPage = () => {
 
   useEffect(() => {
     loadData();
-  }, [filterGroup, filterComponent]);
+  }, [organizationId, filterGroup, filterComponent, filterStatus]);
 
   const handleAddSubmit = async (e) => {
     e.preventDefault();
     try {
-      const res = await inventoryService.addInventory(formData);
+      const res = await inventoryService.addInventory({ ...formData, organizationId });
       if (res.success) {
         setShowAddModal(false);
         loadData();
       }
     } catch (err) {
       alert(err.response?.data?.message || err.message);
+    }
+  };
+
+  const saveBatch = async (event) => {
+    event.preventDefault();
+    setSaving(true);
+    try {
+      await inventoryService.updateInventory(editing._id, { unitsAvailable: editing.unitsAvailable, status: editing.status });
+      setEditing(null);
+      await loadData();
+    } catch (err) {
+      alert(err.response?.data?.message || 'Could not update the batch.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -106,12 +146,25 @@ export const InventoryPage = () => {
         </div>
 
         <button
+          disabled={!organizationId}
           onClick={() => setShowAddModal(true)}
           className="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-md shadow-rose-600/20 flex items-center gap-2 transition shrink-0"
         >
           <Plus className="w-4 h-4" /> Add Inventory Unit
         </button>
       </div>
+
+      {isAdmin && (
+        <label className="block text-sm font-semibold">Hospital
+          <select className="ml-3 rounded-lg border border-slate-300 bg-white p-2" value={organizationId}
+            onChange={(event) => setOrganizationId(event.target.value)}>
+            {!organizationId && <option value="">Select a hospital</option>}
+            {organizations.map((org) => <option key={org._id} value={org._id}>{org.name}</option>)}
+          </select>
+        </label>
+      )}
+      {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
+      {!isAdmin && !organizationId && <p role="status">Hospital affiliation is required to manage stock.</p>}
 
       {/* Low Stock Warning Banner */}
       {lowStockAlerts.length > 0 && (
@@ -215,6 +268,12 @@ export const InventoryPage = () => {
 
           {/* Filters */}
           <div className="flex flex-wrap items-center gap-2">
+            <select aria-label="Batch status" className="text-xs px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
+              value={filterStatus} onChange={(event) => setFilterStatus(event.target.value)}>
+              {['all', 'available', 'reserved', 'expired', 'discarded'].map((status) => (
+                <option key={status} value={status}>{status === 'all' ? 'All Statuses' : status}</option>
+              ))}
+            </select>
             <select
               value={filterGroup}
               onChange={(e) => setFilterGroup(e.target.value)}
@@ -261,6 +320,7 @@ export const InventoryPage = () => {
                   <th className="py-3 px-4">Storage Location</th>
                   <th className="py-3 px-4">Expiry Date</th>
                   <th className="py-3 px-4">Status</th>
+                  {canEdit && <th className="py-3 px-4">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -288,6 +348,9 @@ export const InventoryPage = () => {
                         {item.status}
                       </span>
                     </td>
+                    {canEdit && <td className="py-3.5 px-4">
+                      <button className="font-semibold text-blue-700" onClick={() => setEditing(item)}>Edit batch</button>
+                    </td>}
                   </tr>
                 ))}
               </tbody>
@@ -295,6 +358,23 @@ export const InventoryPage = () => {
           </div>
         )}
       </div>
+
+      <Modal isOpen={Boolean(editing)} onClose={() => !saving && setEditing(null)} title="Edit inventory batch">
+        {editing && <form onSubmit={saveBatch} className="space-y-4 text-sm">
+          <label className="block">Units available
+            <input type="number" min="0" required value={editing.unitsAvailable}
+              className="ml-3 rounded-lg border border-slate-300 p-2"
+              onChange={(event) => setEditing({ ...editing, unitsAvailable: event.target.value })} />
+          </label>
+          <label className="block">Status
+            <select value={editing.status} className="ml-3 rounded-lg border border-slate-300 p-2"
+              onChange={(event) => setEditing({ ...editing, status: event.target.value })}>
+              {['available', 'reserved', 'expired', 'discarded'].map((status) => <option key={status}>{status}</option>)}
+            </select>
+          </label>
+          <button disabled={saving} className="rounded-xl bg-rose-600 px-4 py-2 font-bold text-white">Save batch</button>
+        </form>}
+      </Modal>
 
       {/* Add Inventory Modal */}
       {showAddModal && (

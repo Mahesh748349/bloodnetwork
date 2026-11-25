@@ -4,7 +4,8 @@ const User = require('../models/User');
 const DonorProfile = require('../models/DonorProfile');
 const Organization = require('../models/Organization');
 const EscalationLog = require('../models/EscalationLog');
-const { findMatchingDonors } = require('../services/matchingService');
+const { findMatchingDonors, COMPATIBILITY_MATRIX } = require('../services/matchingService');
+const { canManageRequest, assertRequestAccess, isPlatformAdmin } = require('../services/organizationService');
 const { sendNotification } = require('../services/notificationService');
 const { logAction } = require('../services/auditService');
 const { evaluateDonorEligibility } = require('../services/deferralService');
@@ -47,6 +48,10 @@ const createRequest = async (req, res, next) => {
         success: false,
         message: 'Required fields: bloodGroup, unitsRequested, requiredBy',
       });
+    }
+
+    if (!(new Date(requiredBy) > new Date()) || !Number.isInteger(Number(unitsRequested))) {
+      return res.status(400).json({ success: false, message: 'Choose a future deadline and a whole number of units.' });
     }
 
     // Determine target organization and strictly bind request to the user's hospital
@@ -171,8 +176,16 @@ const getRequests = async (req, res, next) => {
       ];
     }
 
-    const requests = await BloodRequest.find(query)
-      .populate('requester', 'name email phone role')
+    const requestsQuery = BloodRequest.find(query);
+    if (req.user.role === 'donor') {
+      requestsQuery.select('-patientName -description -closureNotes');
+    } else if (!isPlatformAdmin(req.user)) {
+      const scope = [{ requester: req.user.id }];
+      if (req.user.organizationId) scope.push({ organizationId: req.user.organizationId });
+      requestsQuery.and([{ $or: scope }]);
+    }
+    const requests = await requestsQuery
+      .populate('requester', req.user.role === 'donor' ? 'name role' : 'name email phone role')
       .sort({ createdAt: -1 });
 
     return res.status(200).json({
@@ -192,9 +205,11 @@ const getRequests = async (req, res, next) => {
  */
 const getRequestById = async (req, res, next) => {
   try {
-    const bloodRequest = await BloodRequest.findById(req.params.id).populate(
+    const requestQuery = BloodRequest.findById(req.params.id);
+    if (req.user.role === 'donor') requestQuery.select('-patientName -description -closureNotes');
+    const bloodRequest = await requestQuery.populate(
       'requester',
-      'name email phone role'
+      req.user.role === 'donor' ? 'name role' : 'name email phone role'
     );
 
     if (!bloodRequest) {
@@ -204,9 +219,9 @@ const getRequestById = async (req, res, next) => {
       });
     }
 
-    // If requester or admin, fetch detailed responses
+    if (req.user.role !== 'donor') assertRequestAccess(req.user, bloodRequest);
     let responses = [];
-    if (req.user.role === 'admin' || bloodRequest.requester._id.toString() === req.user.id) {
+    if (canManageRequest(req.user, bloodRequest)) {
       responses = await DonorResponse.find({ bloodRequest: bloodRequest._id })
         .populate('donor', 'name email phone')
         .populate('donorProfile', 'bloodGroup availabilityStatus verificationStatus address')
@@ -374,10 +389,11 @@ const contactMatchedDonors = async (req, res, next) => {
       });
     }
 
-    if (['fulfilled', 'cancelled'].includes(bloodRequest.status)) {
+    assertRequestAccess(req.user, bloodRequest);
+    if (['fulfilled', 'cancelled'].includes(bloodRequest.status) || bloodRequest.requiredBy <= new Date()) {
       return res.status(400).json({
         success: false,
-        message: `Cannot contact donors for a ${bloodRequest.status} request`,
+        message: 'Donor invitations require an active request with a future deadline.',
       });
     }
 
@@ -390,9 +406,10 @@ const contactMatchedDonors = async (req, res, next) => {
 
     let newlyContactedCount = 0;
 
-    for (const donorId of donorUserIds) {
+    const compatibleGroups = COMPATIBILITY_MATRIX[bloodRequest.bloodGroup] || [bloodRequest.bloodGroup];
+    for (const donorId of new Set(donorUserIds)) {
       const donorUser = await User.findById(donorId);
-      if (!donorUser) continue;
+      if (donorUser?.role !== 'donor' || donorUser.status !== 'active') continue;
 
       // Revalidate donor eligibility across network before inviting
       const eligibility = await evaluateDonorEligibility(donorId);
@@ -400,23 +417,17 @@ const contactMatchedDonors = async (req, res, next) => {
         continue;
       }
 
-      const donorProfile = await DonorProfile.findOne({ user: donorId });
-
-      // Upsert DonorResponse record to avoid duplicates
-      const existingResp = await DonorResponse.findOne({
-        bloodRequest: bloodRequest._id,
-        donor: donorId,
+      const donorProfile = await DonorProfile.findOne({
+        user: donorId, availabilityStatus: true, bloodGroup: { $in: compatibleGroups },
       });
+      if (!donorProfile) continue;
 
-      if (!existingResp) {
-        await DonorResponse.create({
-          bloodRequest: bloodRequest._id,
-          donor: donorId,
-          donorProfile: donorProfile ? donorProfile._id : null,
-          responseStatus: 'contacted',
-        });
-        newlyContactedCount++;
-      }
+      const result = await DonorResponse.updateOne(
+        { bloodRequest: bloodRequest._id, donor: donorId },
+        { $setOnInsert: { donorProfile: donorProfile._id, responseStatus: 'contacted' } },
+        { upsert: true }
+      );
+      if (!result.upsertedCount) continue;
 
       // Send in-app and email notification
       const notificationTitle = `Urgent Blood Donation Request: ${bloodRequest.bloodGroup}`;
@@ -424,7 +435,7 @@ const contactMatchedDonors = async (req, res, next) => {
         message ||
         `Hospital ${bloodRequest.hospital.name} urgently requires ${bloodRequest.unitsRequested} units of ${bloodRequest.bloodGroup} blood by ${new Date(bloodRequest.requiredBy).toLocaleString()}. Can you help?`;
 
-      await sendNotification({
+      const notification = await sendNotification({
         recipientId: donorUser._id,
         recipientEmail: donorUser.email,
         recipientName: donorUser.name,
@@ -434,20 +445,22 @@ const contactMatchedDonors = async (req, res, next) => {
         type: 'contact_invite',
         channel: 'both',
       });
+      if (notification) newlyContactedCount++;
+      else await DonorResponse.deleteOne({ _id: result.upsertedId, responseStatus: 'contacted' });
     }
 
-    // Transition request status to 'donors_contacted' if it was 'open'
-    if (bloodRequest.status === 'open') {
-      bloodRequest.status = 'donors_contacted';
+    if (newlyContactedCount) {
+      await BloodRequest.updateOne({ _id: bloodRequest._id }, { $inc: { contactedDonorsCount: newlyContactedCount } });
+      await BloodRequest.updateOne({ _id: bloodRequest._id, status: 'open' }, { status: 'donors_contacted' });
     }
-    bloodRequest.contactedDonorsCount += newlyContactedCount;
-    await bloodRequest.save();
+    const updatedRequest = await BloodRequest.findById(bloodRequest._id);
 
     return res.status(200).json({
       success: true,
-      message: `Successfully sent emergency invitations to ${newlyContactedCount} donors`,
-      contactedCount: bloodRequest.contactedDonorsCount,
-      bloodRequest,
+      message: newlyContactedCount ? `Sent ${newlyContactedCount} in-app invitation(s).` : 'No new invitations were sent. Confirm that the donors are available and have not already responded.',
+      newlyContactedCount,
+      contactedCount: updatedRequest.contactedDonorsCount,
+      bloodRequest: updatedRequest,
     });
   } catch (error) {
     next(error);
@@ -472,6 +485,7 @@ const getMatchedDonorsForRequest = async (req, res, next) => {
     }
 
     const coordinates = bloodRequest.hospital.location.coordinates;
+    assertRequestAccess(req.user, bloodRequest);
     const matches = await findMatchingDonors({
       bloodGroup: bloodRequest.bloodGroup,
       coordinates,
@@ -514,6 +528,7 @@ const sosEmergencyBroadcast = async (req, res, next) => {
     }
 
     const coordinates = bloodRequest.hospital.location.coordinates;
+    assertRequestAccess(req.user, bloodRequest);
     const sosRadiusKm = 100; // Expanded SOS emergency radius
 
     // Discover all exact and compatible eligible donors within 100km
@@ -566,7 +581,7 @@ const sosEmergencyBroadcast = async (req, res, next) => {
         recipientName: donorUser.name,
         bloodRequestId: bloodRequest._id,
         title: `🚨 CRITICAL SOS BROADCAST: ${bloodRequest.bloodGroup} Blood Needed Urgently!`,
-        message: `EMERGENCY ALERT: Hospital "${bloodRequest.hospital.name}" urgently requires ${bloodRequest.unitsRequested} units of ${bloodRequest.bloodGroup} blood for patient "${bloodRequest.patientName}". Your compatible blood can save a life right now!`,
+        message: `EMERGENCY ALERT: Hospital "${bloodRequest.hospital.name}" urgently requires ${bloodRequest.unitsRequested} units of ${bloodRequest.bloodGroup} blood. Please respond if you are available to donate.`,
         type: 'sos_broadcast',
         channel: 'both',
       });
@@ -624,6 +639,7 @@ const escalateRequest = async (req, res, next) => {
       });
     }
 
+    assertRequestAccess(req.user, bloodRequest);
     const currentLevel = bloodRequest.escalationLevel || 0;
     const newLevel = currentLevel + 1;
     const expandedRadius = Math.min(150, 40 + newLevel * 25);
@@ -672,6 +688,7 @@ const escalateRequest = async (req, res, next) => {
 
     bloodRequest.escalationLevel = newLevel;
     bloodRequest.urgency = 'critical';
+    if (newContacts && bloodRequest.status === 'open') bloodRequest.status = 'donors_contacted';
     bloodRequest.contactedDonorsCount += newContacts;
     await bloodRequest.save();
 
@@ -681,7 +698,7 @@ const escalateRequest = async (req, res, next) => {
       triggerReason: req.body.reason || `Level ${newLevel} urgency escalation triggered`,
       radiusExpandedTo: expandedRadius,
       compatibleGroupsIncluded: includeCompatible,
-      neighboringHospitalsNotified: true,
+      neighboringHospitalsNotified: false,
       donorsReached: newContacts,
       performedBy: req.user.id,
     });

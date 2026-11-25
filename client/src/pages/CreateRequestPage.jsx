@@ -30,9 +30,10 @@ export const CreateRequestPage = () => {
   const [hospitalPhone, setHospitalPhone] = useState('+91 80 2502 4444');
   const [coordinates, setCoordinates] = useState([77.6514, 12.9592]); // [lng, lat]
   const [urgency, setUrgency] = useState('critical');
-  const [requiredBy, setRequiredBy] = useState(
-    new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 16)
-  );
+  const [requiredBy, setRequiredBy] = useState(() => {
+    const deadline = new Date(Date.now() + 8 * 60 * 60 * 1000);
+    return new Date(deadline.getTime() - deadline.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  });
   const [description, setDescription] = useState(
     'Urgent emergency surgery scheduled. Whole blood or packed red cells required immediately.'
   );
@@ -76,6 +77,10 @@ export const CreateRequestPage = () => {
       return;
     }
 
+    if (!(new Date(requiredBy) > new Date())) {
+      setError('Choose a deadline in the future.');
+      return;
+    }
     setLoading(true);
 
     try {
@@ -280,6 +285,7 @@ export const CreateRequestPage = () => {
             </div>
             <LeafletMap
               center={[coordinates[1], coordinates[0]]}
+              onMapClick={affiliatedOrg ? undefined : setCoordinates}
               zoom={13}
               height="220px"
               hospitalMarker={{

@@ -1,9 +1,9 @@
+const path = require('node:path');
+require('dotenv').config({ path: path.join(__dirname, '../.env') });
+const assert = require('node:assert/strict');
 const request = require('supertest');
 const mongoose = require('mongoose');
 const app = require('../src/app');
-const User = require('../src/models/User');
-const Organization = require('../src/models/Organization');
-const BloodRequest = require('../src/models/BloodRequest');
 
 const runNewFeaturesTests = async () => {
   console.log('================================================================');
@@ -139,6 +139,14 @@ const runNewFeaturesTests = async () => {
       throw new Error(`Register camp failed: ${regCamp.status}`);
     }
 
+    const donorCamp = await request(app).get(`/api/camps/${campId}`)
+      .set('Authorization', `Bearer ${donorToken}`).expect(200);
+    assert.equal(donorCamp.body.camp.isRegistered, true);
+    assert.equal(donorCamp.body.camp.registeredDonors, undefined);
+    await request(app).delete(`/api/camps/${campId}/register`)
+      .set('Authorization', `Bearer ${donorToken}`).expect(200);
+    console.log('  [PASS] Camp cancellation and roster privacy');
+
     console.log('\n--- Donor Loyalty, Milestone Badges & Leaderboard ---');
     const badges = await request(app)
       .get('/api/badges/me')
@@ -173,14 +181,13 @@ const runNewFeaturesTests = async () => {
         consentToScreening: true,
       });
     if (screening.status === 201 && screening.body.screeningResult === 'passed') {
-      console.log('  [PASS] Health questionnaire validated and donor pre-cleared for donation');
+      console.log('  [PASS] Health questionnaire recorded with its pre-screening result');
     } else {
       throw new Error(`Screening failed: ${screening.status}`);
     }
 
     console.log('\n--- Emergency SOS Broadcast & Urgency Escalation ---');
     // Create an emergency request to test SOS broadcast
-    const org = await Organization.findOne();
     const reqCreate = await request(app)
       .post('/api/requests')
       .set('Authorization', `Bearer ${staffToken}`)
@@ -196,6 +203,51 @@ const runNewFeaturesTests = async () => {
         urgency: 'critical',
       });
     const requestId = reqCreate.body.bloodRequest._id;
+
+    const otherLogin = await request(app).post('/api/auth/login')
+      .send({ email: 'sarah.requester@metrohealth.org', password: 'requester123' }).expect(200);
+    const otherAuth = `Bearer ${otherLogin.body.token}`;
+    await request(app).get(`/api/requests/${requestId}`).set('Authorization', otherAuth).expect(403);
+    await request(app).get(`/api/requests/${requestId}/matched-donors`).set('Authorization', otherAuth).expect(403);
+    await request(app).post(`/api/requests/${requestId}/sos-broadcast`).set('Authorization', otherAuth).expect(403);
+    const scoped = await request(app).get('/api/requests').set('Authorization', otherAuth).expect(200);
+    assert.ok(scoped.body.requests.every((entry) => entry._id !== requestId));
+    const donorDetails = await request(app).get(`/api/requests/${requestId}`)
+      .set('Authorization', `Bearer ${donorToken}`).expect(200);
+    assert.equal(donorDetails.body.bloodRequest.patientName, undefined);
+    console.log('  [PASS] Request access is scoped to the hospital and donor views omit patient names');
+
+    const sendInvite = () => request(app).post(`/api/requests/${requestId}/contact`)
+      .set('Authorization', `Bearer ${staffToken}`)
+      .send({ donorUserIds: [donorLogin.body.user.id] }).expect(200);
+    assert.equal((await sendInvite()).body.newlyContactedCount, 1);
+    assert.equal((await sendInvite()).body.newlyContactedCount, 0);
+    const inbox = await request(app).get('/api/notifications').set('Authorization', `Bearer ${donorToken}`).expect(200);
+    const invitations = inbox.body.notifications.filter((entry) => entry.type === 'contact_invite' &&
+      (entry.bloodRequest?._id || entry.bloodRequest) === requestId);
+    assert.equal(invitations.length, 1);
+    console.log('  [PASS] Direct invitations reach the donor inbox and repeated sends are deduplicated');
+
+    const donorAuth = `Bearer ${donorToken}`;
+    const staffAuth = `Bearer ${staffToken}`;
+    const donorRequests = await request(app).get('/api/donors/requests').set('Authorization', donorAuth).expect(200);
+    assert.equal(donorRequests.body.requests.find((entry) => entry._id === requestId)?.myResponse.responseStatus, 'contacted');
+    await request(app).post(`/api/requests/${requestId}/responses`).set('Authorization', donorAuth)
+      .send({ responseStatus: 'accepted' }).expect(200);
+    const submission = await request(app).post('/api/questionnaires').set('Authorization', donorAuth)
+      .send({ bloodRequestId: requestId, consentToScreening: true, lastMealHoursAgo: 0 }).expect(201);
+    const questionnaire = submission.body.questionnaire;
+    assert.equal(questionnaire.lastMealHoursAgo, 0);
+    await request(app).get(`/api/questionnaires/request/${requestId}`).set('Authorization', otherAuth).expect(403);
+    const forRequest = await request(app).get(`/api/questionnaires/request/${requestId}`)
+      .set('Authorization', staffAuth).expect(200);
+    assert.ok(forRequest.body.questionnaires.some((entry) => entry._id === questionnaire._id));
+    await request(app).patch(`/api/questionnaires/${questionnaire._id}/review`).set('Authorization', otherAuth)
+      .send({ decision: 'deferred' }).expect(403);
+    const reviewed = await request(app).patch(`/api/questionnaires/${questionnaire._id}/review`)
+      .set('Authorization', staffAuth).send({ decision: 'deferred' }).expect(200);
+    assert.equal(reviewed.body.questionnaire.screeningResult, 'deferred');
+    console.log('  [PASS] Invited donor can accept and submit a questionnaire for the owning hospital to review');
 
     const sosRes = await request(app)
       .post(`/api/requests/${requestId}/sos-broadcast`)
@@ -217,7 +269,7 @@ const runNewFeaturesTests = async () => {
     }
 
     console.log('\n================================================================');
-    console.log('ALL ADVANCED FEATURES TESTS PASSED SUCCESSFULLY! (12/12)');
+    console.log('ALL ADVANCED FEATURE CHECKS PASSED');
     console.log('================================================================');
     process.exit(0);
   } catch (error) {

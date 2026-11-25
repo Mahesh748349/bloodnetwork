@@ -2,6 +2,7 @@ const DonorDeferral = require('../models/DonorDeferral');
 const DonorProfile = require('../models/DonorProfile');
 const DeferralRule = require('../models/DeferralRule');
 const BloodRequest = require('../models/BloodRequest');
+const { assertRequestAccess } = require('../services/organizationService');
 const User = require('../models/User');
 const {
   evaluateDonorEligibility,
@@ -352,6 +353,7 @@ const revalidateMatches = async (req, res, next) => {
       });
     }
 
+    assertRequestAccess(req.user, bloodRequest);
     const { radiusKm = 50, includeCompatible = 'false' } = req.query;
 
     const matches = await findMatchingDonors({

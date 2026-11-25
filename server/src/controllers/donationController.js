@@ -2,6 +2,7 @@ const DonationEvent = require('../models/DonationEvent');
 const DonorProfile = require('../models/DonorProfile');
 const User = require('../models/User');
 const Organization = require('../models/Organization');
+const BloodRequest = require('../models/BloodRequest');
 const { createDonationDeferral, evaluateDonorEligibility } = require('../services/deferralService');
 const { assertOrganizationAccess } = require('../services/organizationService');
 const { logAction } = require('../services/auditService');
@@ -45,6 +46,9 @@ const recordDonation = async (req, res, next) => {
 
     // Verify tenant access permissions: Hospital A cannot record for Hospital B
     assertOrganizationAccess(req.user, orgId, 'record donations');
+    if (bloodRequestId && !(await BloodRequest.exists({ _id: bloodRequestId, organizationId: orgId }))) {
+      return res.status(400).json({ success: false, message: 'The blood request must belong to the selected hospital.' });
+    }
 
     // 1. Verify donor existence and profile
     const donorUser = await User.findById(donorId);

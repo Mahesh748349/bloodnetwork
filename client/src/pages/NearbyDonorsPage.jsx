@@ -32,21 +32,43 @@ export const NearbyDonorsPage = () => {
   const [selectedDonorIds, setSelectedDonorIds] = useState([]);
   const [contactModalOpen, setContactModalOpen] = useState(false);
   const [contactMessage, setContactMessage] = useState('');
+  const [requests, setRequests] = useState([]);
+  const [requestId, setRequestId] = useState('');
+  const [requestError, setRequestError] = useState('');
+  const [searchError, setSearchError] = useState('');
   const [contacting, setContacting] = useState(false);
   const [successBanner, setSuccessBanner] = useState('');
 
+  const openContactModal = async () => {
+    setRequestId('');
+    setRequestError('');
+    setRequests([]);
+    setContactModalOpen(true);
+    try {
+      const { requests: availableRequests } = await requestService.getRequests({ bloodGroup });
+      setRequests(availableRequests.filter((request) =>
+        !['fulfilled', 'cancelled'].includes(request.status) && new Date(request.requiredBy) > new Date()
+      ));
+    } catch (error) {
+      setRequestError(error.response?.data?.message || 'Could not load active requests.');
+    }
+  };
+
   const bloodGroups = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 
-  const searchDonors = async () => {
+  const searchDonors = async (signal) => {
     try {
       setLoading(true);
+      setSearchError('');
+      setSelectedDonorIds([]);
       const res = await donorService.searchNearbyDonors({
         bloodGroup,
         lat: centerCoords[0],
         lng: centerCoords[1],
         radiusKm,
         includeCompatible,
-      });
+      }, signal);
+      if (signal.aborted) return;
 
       if (res.success) {
         setDonors(res.donors || []);
@@ -54,14 +76,19 @@ export const NearbyDonorsPage = () => {
         setSelectedDonorIds([]);
       }
     } catch (err) {
-      console.error(err);
+      if (!signal.aborted) {
+        setDonors([]);
+        setSearchError(err.response?.data?.message || 'Could not search for nearby donors.');
+      }
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
-    searchDonors();
+    const controller = new AbortController();
+    searchDonors(controller.signal);
+    return () => controller.abort();
   }, [bloodGroup, radiusKm, includeCompatible, centerCoords]);
 
   const handleSelectAll = (e) => {
@@ -80,20 +107,23 @@ export const NearbyDonorsPage = () => {
 
   const handleSendContactInvites = async (e) => {
     e.preventDefault();
-    if (selectedDonorIds.length === 0) return;
+    if (!requestId || selectedDonorIds.length === 0) return;
     setContacting(true);
+    setRequestError('');
 
     try {
-      // In standalone donor discovery mode, we can create a fast emergency coordination broadcast
-      // or invite them to emergency pool
-      setSuccessBanner(
-        `Emergency invitation dispatched to ${selectedDonorIds.length} donor(s) via email & in-app alerts.`
-      );
+      const result = await requestService.contactMatchedDonors(requestId, selectedDonorIds, contactMessage);
+      if (!result.newlyContactedCount) {
+        setRequestError(result.message);
+        return;
+      }
+      setSuccessBanner(result.message);
+      setContactMessage('');
       setContactModalOpen(false);
       setSelectedDonorIds([]);
       setTimeout(() => setSuccessBanner(''), 6000);
     } catch (err) {
-      alert('Failed to dispatch invitations');
+      setRequestError(err.response?.data?.message || 'Failed to dispatch invitations.');
     } finally {
       setContacting(false);
     }
@@ -303,6 +333,7 @@ export const NearbyDonorsPage = () => {
               )}
             </div>
 
+            {searchError && <p role="alert" className="text-sm text-rose-700">{searchError}</p>}
             {loading ? (
               <div className="h-64 flex items-center justify-center">
                 <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin" />
@@ -375,7 +406,7 @@ export const NearbyDonorsPage = () => {
           <div className="pt-4 border-t border-slate-100">
             <button
               disabled={selectedDonorIds.length === 0}
-              onClick={() => setContactModalOpen(true)}
+              onClick={openContactModal}
               className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-bold rounded-xl transition flex items-center justify-center gap-2 shadow-xs"
             >
               <Send className="w-4 h-4" />
@@ -392,6 +423,19 @@ export const NearbyDonorsPage = () => {
         title={`Contact ${selectedDonorIds.length} Matched Potential Donors`}
       >
         <form onSubmit={handleSendContactInvites} className="space-y-4">
+          <label className="block text-xs font-bold text-slate-700">
+            Blood request
+            <select required value={requestId} onChange={(e) => setRequestId(e.target.value)}
+              className="mt-1 w-full rounded-xl border border-slate-300 p-2">
+              <option value="">Select an active {bloodGroup} request</option>
+              {requests.map((request) => (
+                <option key={request._id} value={request._id}>
+                  {request.hospital.name} · {request.unitsRequested} units · {new Date(request.requiredBy).toLocaleString()}
+                </option>
+              ))}
+            </select>
+          </label>
+          {requestError && <p role="alert" className="text-xs text-rose-700">{requestError}</p>}
           <p className="text-xs text-slate-600 leading-relaxed">
             Sending emergency contact invitations will notify selected donors via email and in-app alerts. Donors can accept or decline based on their real-time availability.
           </p>
@@ -423,7 +467,7 @@ export const NearbyDonorsPage = () => {
             </button>
             <button
               type="submit"
-              disabled={contacting}
+              disabled={contacting || !requestId}
               className="px-5 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition shadow-xs"
             >
               {contacting ? 'Dispatching Notifications...' : 'Send Invitations'}

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { organizationService } from '../services/organizationService';
 import { useAuth } from '../context/AuthContext';
 import { requestService } from '../services/requestService';
 import { donationService } from '../services/donationService';
@@ -23,7 +24,11 @@ import {
 } from 'lucide-react';
 
 export const RequesterDashboard = () => {
-  const { user } = useAuth();
+  const { user, isAdmin } = useAuth();
+  const [searchParams] = useSearchParams();
+  const linkedDonor = searchParams.get('donorId');
+  const [organizations, setOrganizations] = useState([]);
+  const [organizationId, setOrganizationId] = useState(user?.organizationId || '');
   const [requests, setRequests] = useState([]);
   const [donations, setDonations] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -31,14 +36,15 @@ export const RequesterDashboard = () => {
   const [activeTab, setActiveTab] = useState('requests'); // 'requests' | 'donations'
 
   // Donation Recording Modal
-  const [recordModalOpen, setRecordModalOpen] = useState(false);
-  const [donorUserId, setDonorUserId] = useState('');
+  const [recordModalOpen, setRecordModalOpen] = useState(Boolean(linkedDonor));
+  const [donorUserId, setDonorUserId] = useState(linkedDonor || '');
   const [donationType, setDonationType] = useState('whole_blood');
   const [unitsCollected, setUnitsCollected] = useState(1);
   const [verifyDirectly, setVerifyDirectly] = useState(true);
   const [customDeferralDays, setCustomDeferralDays] = useState('');
   const [donationNotes, setDonationNotes] = useState('');
   const [recordingSubmitting, setRecordingSubmitting] = useState(false);
+  const [verifyingId, setVerifyingId] = useState(null);
   const [successBanner, setSuccessBanner] = useState('');
 
   const fetchDashboardData = async () => {
@@ -66,6 +72,15 @@ export const RequesterDashboard = () => {
     fetchDashboardData();
   }, [statusFilter]);
 
+  useEffect(() => {
+    if (!isAdmin) return;
+    organizationService.getAllOrganizations({ status: 'active' }).then(({ organizations: result }) => {
+      setOrganizations(result);
+      const linkedOrg = searchParams.get('organizationId');
+      if (result.some((org) => org._id === linkedOrg)) setOrganizationId(linkedOrg);
+    }).catch((err) => console.error('Could not load hospitals', err));
+  }, [isAdmin, searchParams]);
+
   const handleRecordDonation = async (e) => {
     e.preventDefault();
     if (!donorUserId) {
@@ -76,6 +91,8 @@ export const RequesterDashboard = () => {
     try {
       const payload = {
         donorId: donorUserId.trim(),
+        organizationId: isAdmin ? organizationId : undefined,
+        bloodRequestId: donorUserId.trim() === linkedDonor ? searchParams.get('requestId') : undefined,
         donationType,
         unitsCollected: Number(unitsCollected) || 1,
         status: verifyDirectly ? 'verified' : 'completed',
@@ -103,6 +120,20 @@ export const RequesterDashboard = () => {
       alert(err.response?.data?.message || 'Failed to record donation event');
     } finally {
       setRecordingSubmitting(false);
+    }
+  };
+
+  const verifyRecordedDonation = async (id) => {
+    if (!window.confirm('Confirm that this donation was completed and should be verified.')) return;
+    setVerifyingId(id);
+    try {
+      const result = await donationService.verifyDonation(id, {});
+      setSuccessBanner(result.message);
+      await fetchDashboardData();
+    } catch (err) {
+      alert(err.response?.data?.message || 'Could not verify the donation.');
+    } finally {
+      setVerifyingId(null);
     }
   };
 
@@ -412,6 +443,7 @@ export const RequesterDashboard = () => {
                     <th className="py-3 px-4">Date</th>
                     <th className="py-3 px-4">Status</th>
                     <th className="py-3 px-4">Deferral Rule</th>
+                    <th className="py-3 px-4">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -439,6 +471,12 @@ export const RequesterDashboard = () => {
                       <td className="py-3 px-4 text-3xs text-slate-600 font-mono">
                         {d.deferralRuleVersion ? `v${d.deferralRuleVersion}` : 'Standard'}
                       </td>
+                      <td className="py-3 px-4">
+                        {['completed', 'scheduled'].includes(d.status) && (
+                          <button type="button" disabled={verifyingId === d._id} onClick={() => verifyRecordedDonation(d._id)}
+                            className="font-semibold text-rose-700">Verify donation</button>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -459,6 +497,13 @@ export const RequesterDashboard = () => {
         title="Record & Verify Blood Donation Event"
       >
         <form onSubmit={handleRecordDonation} className="space-y-4">
+          {isAdmin && <label className="block text-xs font-bold text-slate-700">Hospital
+            <select required value={organizationId} onChange={(event) => setOrganizationId(event.target.value)}
+              className="mt-1 w-full rounded-xl border border-slate-300 p-2">
+              <option value="">Select a hospital</option>
+              {organizations.map((org) => <option key={org._id} value={org._id}>{org.name}</option>)}
+            </select>
+          </label>}
           <p className="text-xs text-slate-600">
             Confirming that a donation has actually occurred will automatically calculate and enforce the post-donation deferral across all participating hospitals.
           </p>

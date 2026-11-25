@@ -20,6 +20,19 @@ const canAccessOrganization = (user, organizationId) => {
   return user.organizationId.toString() === organizationId.toString();
 };
 
+const canManageRequest = (user, request) =>
+  user.role !== 'donor' &&
+  (String(request.requester?._id || request.requester) === user.id ||
+    canAccessOrganization(user, request.organizationId));
+
+const assertRequestAccess = (user, request) => {
+  if (!canManageRequest(user, request)) {
+    const error = new Error('Forbidden: You do not manage this blood request.');
+    error.statusCode = 403;
+    throw error;
+  }
+};
+
 /**
  * Assert organization access or throw 403 error
  */
@@ -60,6 +73,8 @@ const assertOrganizationActive = async (organizationId) => {
 module.exports = {
   isPlatformAdmin,
   canAccessOrganization,
+  canManageRequest,
+  assertRequestAccess,
   assertOrganizationAccess,
   assertOrganizationActive,
 };

@@ -4,35 +4,51 @@ import { donorService } from '../services/donorService';
 
 const AuthContext = createContext();
 
+export const getDashboardPath = (role) => {
+  if (['admin', 'platform_admin'].includes(role)) return '/admin';
+  return role === 'donor' ? '/donor' : '/requester';
+};
+
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [donorProfile, setDonorProfile] = useState(null);
   const [token, setToken] = useState(localStorage.getItem('lifeflow_token'));
   const [loading, setLoading] = useState(true);
 
+  useEffect(() => {
+    const clearSession = () => {
+      setToken(null);
+      setUser(null);
+      setDonorProfile(null);
+    };
+    window.addEventListener('lifeflow-session-expired', clearSession);
+    return () => window.removeEventListener('lifeflow-session-expired', clearSession);
+  }, []);
+
   // Initialize user from local storage or /auth/me
   useEffect(() => {
+    let cancelled = false;
     const initAuth = async () => {
       const storedToken = localStorage.getItem('lifeflow_token');
       if (storedToken) {
         try {
           const res = await authService.getMe();
-          if (res.success) {
+          if (!cancelled && res.success && localStorage.getItem('lifeflow_token') === storedToken) {
             setUser(res.user);
             setDonorProfile(res.donorProfile);
           }
         } catch (err) {
-          console.warn('Session expired or invalid token');
-          localStorage.removeItem('lifeflow_token');
-          setToken(null);
-          setUser(null);
-          setDonorProfile(null);
+          if (!cancelled && err.response?.status === 403 && localStorage.getItem('lifeflow_token') === storedToken) {
+            localStorage.removeItem('lifeflow_token');
+            setToken(null);
+          }
         }
       }
-      setLoading(false);
+      if (!cancelled) setLoading(false);
     };
 
     initAuth();
+    return () => { cancelled = true; };
   }, []);
 
   const login = async (credentials) => {

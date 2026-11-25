@@ -1,4 +1,5 @@
 const BloodInventory = require('../models/BloodInventory');
+const { assertOrganizationActive, canAccessOrganization, isPlatformAdmin } = require('../services/organizationService');
 const { logAction } = require('../services/auditService');
 
 /**
@@ -32,7 +33,8 @@ const addInventory = async (req, res, next) => {
       });
     }
 
-    if (!bloodGroup || !unitsAvailable) {
+    await assertOrganizationActive(targetOrgId);
+    if (!bloodGroup || !Number.isInteger(Number(unitsAvailable)) || Number(unitsAvailable) < 1) {
       return res.status(400).json({
         success: false,
         message: 'Blood group and units available are required.',
@@ -51,6 +53,10 @@ const addInventory = async (req, res, next) => {
       else if (componentType === 'cryoprecipitate') days = 365;
 
       computedExpiry = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
+    }
+
+    if (!(new Date(computedExpiry) > new Date(collectedDate || Date.now() - 1))) {
+      return res.status(400).json({ success: false, message: 'Expiry must follow the collection date.' });
     }
 
     const inventoryEntry = await BloodInventory.create({
@@ -125,8 +131,7 @@ const getOrganizationInventory = async (req, res, next) => {
     const filter = { organizationId: orgId };
     if (req.query.bloodGroup) filter.bloodGroup = req.query.bloodGroup;
     if (req.query.componentType) filter.componentType = req.query.componentType;
-    if (req.query.status) filter.status = req.query.status;
-    else filter.status = 'available';
+    if (req.query.status !== 'all') filter.status = req.query.status || 'available';
 
     const items = await BloodInventory.find(filter)
       .populate('addedBy', 'name role')
@@ -178,18 +183,23 @@ const updateInventoryEntry = async (req, res, next) => {
       });
     }
 
-    if (
-      req.user.role !== 'admin' &&
-      req.user.role !== 'platform_admin' &&
-      entry.organizationId.toString() !== req.user.organizationId.toString()
-    ) {
+    if (!canAccessOrganization(req.user, entry.organizationId)) {
       return res.status(403).json({
         success: false,
         message: 'Forbidden: You cannot modify inventory of another hospital.',
       });
     }
 
-    if (unitsAvailable !== undefined) entry.unitsAvailable = Math.max(0, Number(unitsAvailable));
+    if (unitsAvailable !== undefined) {
+      const units = Number(unitsAvailable);
+      if (!Number.isInteger(units) || units < 0) {
+        return res.status(400).json({ success: false, message: 'Enter a non-negative whole number of units.' });
+      }
+      entry.unitsAvailable = units;
+    }
+    if (status === 'available' && !(entry.expiryDate > new Date())) {
+      return res.status(400).json({ success: false, message: 'This batch needs a future expiry date to be made available.' });
+    }
     if (status) entry.status = status;
     if (notes !== undefined) entry.notes = notes;
 
@@ -212,7 +222,7 @@ const updateInventoryEntry = async (req, res, next) => {
  */
 const getLowStockAlerts = async (req, res, next) => {
   try {
-    const orgId = req.user.organizationId;
+    const orgId = (isPlatformAdmin(req.user) && req.query.organizationId) || req.user.organizationId;
     const threshold = Number(req.query.threshold) || 5;
 
     if (!orgId) {
@@ -225,6 +235,7 @@ const getLowStockAlerts = async (req, res, next) => {
     const inventory = await BloodInventory.find({
       organizationId: orgId,
       status: 'available',
+      expiryDate: { $gt: new Date() },
     });
 
     const stockPerGroup = {};

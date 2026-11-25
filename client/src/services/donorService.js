@@ -26,8 +26,8 @@ export const donorService = {
     return response.data;
   },
 
-  searchNearbyDonors: async (params) => {
-    const response = await api.get('/donors/nearby', { params });
+  searchNearbyDonors: async (params, signal) => {
+    const response = await api.get('/donors/nearby', { params, signal });
     return response.data;
   },
 
