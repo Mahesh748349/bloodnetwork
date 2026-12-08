@@ -1,6 +1,8 @@
 import api from './api';
 
 export const organizationService = {
+  listMembers: async () => (await api.get('/organizations/me/members')).data,
+  inviteMember: async (details) => (await api.post('/organizations/me/invitations', details)).data,
   createOrganization: async (orgData) => {
     const response = await api.post('/organizations', orgData);
     return response.data;

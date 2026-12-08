@@ -1,8 +1,9 @@
 const DonorResponse = require('../models/DonorResponse');
 const BloodRequest = require('../models/BloodRequest');
 const DonorProfile = require('../models/DonorProfile');
+const User = require('../models/User');
 const { COMPATIBILITY_MATRIX } = require('../services/matchingService');
-const { assertRequestAccess } = require('../services/organizationService');
+const { assertRequestAccess, donorVisibleRequestStatuses } = require('../services/organizationService');
 const { sendNotification } = require('../services/notificationService');
 const { evaluateDonorEligibility } = require('../services/deferralService');
 
@@ -24,7 +25,7 @@ const respondToRequest = async (req, res, next) => {
       });
     }
 
-    const bloodRequest = await BloodRequest.findById(bloodRequestId).populate('requester');
+    const bloodRequest = await BloodRequest.findById(bloodRequestId);
     if (!bloodRequest) {
       return res.status(404).json({
         success: false,
@@ -32,7 +33,7 @@ const respondToRequest = async (req, res, next) => {
       });
     }
 
-    if (['fulfilled', 'cancelled'].includes(bloodRequest.status) || bloodRequest.requiredBy <= new Date()) {
+    if (!donorVisibleRequestStatuses.includes(bloodRequest.status) || bloodRequest.requiredBy <= new Date()) {
       return res.status(400).json({
         success: false,
         message: 'This request is closed or its deadline has passed.',
@@ -88,18 +89,19 @@ const respondToRequest = async (req, res, next) => {
       }
       await bloodRequest.save();
 
-      // Notify the requester about the donor's acceptance
-      if (bloodRequest.requester) {
-        await sendNotification({
-          recipientId: bloodRequest.requester._id,
-          recipientEmail: bloodRequest.requester.email,
-          recipientName: bloodRequest.requester.name,
+      // Notify the blood bank team handling the request.
+      if (bloodRequest.organizationId) {
+        const staff = await User.find({
+          organizationId: bloodRequest.organizationId, role: 'hospital_staff', status: 'active',
+        }).select('_id').lean();
+        await Promise.all(staff.map((member) => sendNotification({
+          recipientId: member._id,
           bloodRequestId: bloodRequest._id,
           title: `Donor Accepted Request: ${bloodRequest.bloodGroup}`,
-          message: `A registered donor (${req.user.name}, Blood Group: ${donorProfile?.bloodGroup || 'Matched'}) has accepted your request for ${bloodRequest.hospital.name}. Donor note: "${donorNotes || 'Available to donate'}"`,
+          message: `A donor accepted a request for ${bloodRequest.hospital.name}. Open the request in the blood bank queue to coordinate.`,
           type: 'donor_accepted',
-          channel: 'both',
-        });
+          channel: 'in_app',
+        })));
       }
     } else if (responseStatus !== 'accepted' && previousStatus === 'accepted') {
       bloodRequest.acceptedDonorsCount = Math.max(0, bloodRequest.acceptedDonorsCount - 1);

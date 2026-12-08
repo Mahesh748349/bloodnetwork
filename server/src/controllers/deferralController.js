@@ -2,7 +2,7 @@ const DonorDeferral = require('../models/DonorDeferral');
 const DonorProfile = require('../models/DonorProfile');
 const DeferralRule = require('../models/DeferralRule');
 const BloodRequest = require('../models/BloodRequest');
-const { assertRequestAccess } = require('../services/organizationService');
+const { assertRequestAccess, assertOrganizationActive, assertOrganizationAccess, isPlatformAdmin } = require('../services/organizationService');
 const User = require('../models/User');
 const {
   evaluateDonorEligibility,
@@ -179,7 +179,8 @@ const createManualDeferral = async (req, res, next) => {
       });
     }
 
-    const orgId = organizationId || req.user.organizationId;
+    const orgId = isPlatformAdmin(req.user) ? organizationId || req.user.organizationId : req.user.organizationId;
+    if (!isPlatformAdmin(req.user) || orgId) await assertOrganizationActive(orgId);
 
     const deferral = await DonorDeferral.create({
       donorId,
@@ -242,6 +243,12 @@ const reviewDeferral = async (req, res, next) => {
       });
     }
 
+    if (!isPlatformAdmin(req.user)) {
+      await assertOrganizationActive(req.user.organizationId);
+      const deferral = await DonorDeferral.findById(req.params.id).select('organizationId');
+      if (!deferral) return res.status(404).json({ success: false, message: 'Deferral not found' });
+      assertOrganizationAccess(req.user, deferral.organizationId, 'review this deferral');
+    }
     const updatedDeferral = await completeMedicalReview({
       deferralId: req.params.id,
       decision,

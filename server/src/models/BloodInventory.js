@@ -39,5 +39,12 @@ bloodInventorySchema.index({ organizationId: 1, bloodGroup: 1, componentType: 1 
 bloodInventorySchema.index({ expiryDate: 1, status: 1 });
 bloodInventorySchema.index({ organizationId: 1, status: 1 });
 
+bloodInventorySchema.statics.countAvailableUnits = async function (organizationId, bloodGroup, componentType = 'whole_blood') {
+  const entries = await this.find({
+    organizationId, bloodGroup, componentType, status: 'available', expiryDate: { $gt: new Date() },
+  }).select('unitsAvailable').lean();
+  return entries.reduce((sum, entry) => sum + entry.unitsAvailable, 0);
+};
+
 module.exports = mongoose.model('BloodInventory', bloodInventorySchema);
 

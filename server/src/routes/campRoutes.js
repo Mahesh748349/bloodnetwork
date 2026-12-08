@@ -8,14 +8,14 @@ const {
   unregisterFromCamp,
   updateCampStatus,
 } = require('../controllers/campController');
-const { authenticate, authorize } = require('../middleware/auth');
+const { authenticate, authorize, requireActiveOrganization } = require('../middleware/auth');
 
-router.post('/', authenticate, authorize('hospital_admin', 'admin', 'platform_admin'), createCamp);
+router.post('/', authenticate, authorize('hospital_admin'), requireActiveOrganization, createCamp);
 router.get('/', authenticate, getCamps);
 router.get('/:id', authenticate, getCampById);
 router.post('/:id/register', authenticate, authorize('donor'), registerForCamp);
 router.delete('/:id/register', authenticate, authorize('donor'), unregisterFromCamp);
-router.patch('/:id/status', authenticate, authorize('hospital_admin', 'admin', 'platform_admin'), updateCampStatus);
+router.patch('/:id/status', authenticate, authorize('hospital_admin'), requireActiveOrganization, updateCampStatus);
 
 module.exports = router;
 

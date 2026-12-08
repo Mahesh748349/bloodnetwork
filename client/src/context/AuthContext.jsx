@@ -4,8 +4,9 @@ import { donorService } from '../services/donorService';
 
 const AuthContext = createContext();
 
-export const getDashboardPath = (role) => {
+export const getDashboardPath = (role, organizationId) => {
   if (['admin', 'platform_admin'].includes(role)) return '/admin';
+  if (role === 'hospital_admin' || (role === 'requester' && !organizationId)) return '/organization';
   return role === 'donor' ? '/donor' : '/requester';
 };
 
@@ -120,9 +121,9 @@ export const AuthProvider = ({ children }) => {
         refreshProfile,
         isAuthenticated: !!user,
         isDonor: user?.role === 'donor',
-        isRequester: ['requester', 'hospital_admin', 'hospital_staff'].includes(user?.role),
+        isRequester: user?.role === 'requester',
         isAdmin: ['admin', 'platform_admin'].includes(user?.role),
-        isHospitalStaff: ['requester', 'hospital_admin', 'hospital_staff'].includes(user?.role),
+        isHospitalStaff: user?.role === 'hospital_staff',
         isPlatformAdmin: ['admin', 'platform_admin'].includes(user?.role),
       }}
     >

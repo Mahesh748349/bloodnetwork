@@ -4,6 +4,18 @@ import { AlertCircle, CheckCircle2, Clock, XCircle, Activity } from 'lucide-reac
 export const StatusBadge = ({ status }) => {
   const getStatusConfig = () => {
     switch (status) {
+      case 'pending_review':
+        return {
+          bg: 'bg-amber-50 text-amber-700 border-amber-200',
+          icon: <Clock className="w-3.5 h-3.5 mr-1" />,
+          label: 'Awaiting Blood Bank Review',
+        };
+      case 'stock_coordination':
+        return {
+          bg: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+          icon: <Activity className="w-3.5 h-3.5 mr-1" />,
+          label: 'Coordinating from Local Stock',
+        };
       case 'open':
         return {
           bg: 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -32,7 +44,7 @@ export const StatusBadge = ({ status }) => {
         return {
           bg: 'bg-teal-50 text-teal-800 border-teal-200',
           icon: <CheckCircle2 className="w-3.5 h-3.5 mr-1" />,
-          label: 'Fulfilled & Transfused',
+          label: 'Fulfilled',
         };
       case 'cancelled':
         return {

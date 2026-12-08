@@ -140,6 +140,19 @@ const seedData = async () => {
       status: 'active',
     });
 
+    for (const [organization, name, alias] of [
+      [org1, 'Manipal', 'manipal'], [org2, 'Apollo', 'apollo'],
+    ]) {
+      await User.create({
+        name: `${name} Demo Blood Bank Staff`, email: `${alias}.staff@example.com`,
+        password: 'staff123', role: 'hospital_staff', organizationId: organization._id,
+      });
+      await User.create({
+        name: `${name} Demo Hospital Admin`, email: `${alias}.hospital.admin@example.com`,
+        password: 'admin123', role: 'hospital_admin', organizationId: organization._id,
+      });
+    }
+
     // 5. Create Donors with platform-wide identity
     const donorSeeds = [
       {

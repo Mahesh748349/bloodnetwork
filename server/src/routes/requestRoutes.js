@@ -17,16 +17,16 @@ const {
   getRequestResponses,
 } = require('../controllers/responseController');
 const { revalidateMatches } = require('../controllers/deferralController');
-const { authenticate, authorize } = require('../middleware/auth');
-
-const STAFF_ROLES = ['requester', 'hospital_staff', 'hospital_admin', 'admin', 'platform_admin'];
+const { authenticate, authorize, requireActiveOrganization } = require('../middleware/auth');
+const { donorVisibleRequestStatuses } = require('../services/organizationService');
+const staff = [authenticate, authorize('hospital_staff'), requireActiveOrganization];
 
 // Anonymous public emergency requests feed (No login required)
 router.get('/public-feed', async (req, res, next) => {
   try {
     const { bloodGroup, urgency } = req.query;
     const query = {
-      status: { $in: ['open', 'donors_contacted', 'awaiting_responses', 'coordination_in_progress'] },
+      status: { $in: donorVisibleRequestStatuses },
       requiredBy: { $gte: new Date() },
     };
     if (bloodGroup) query.bloodGroup = bloodGroup;
@@ -44,23 +44,23 @@ router.get('/public-feed', async (req, res, next) => {
 });
 
 // Blood requests
-router.post('/', authenticate, authorize(...STAFF_ROLES), createRequest);
+router.post('/', authenticate, authorize('requester'), requireActiveOrganization, createRequest);
 router.get('/', authenticate, getRequests);
 router.get('/:id', authenticate, getRequestById);
-router.patch('/:id/status', authenticate, authorize(...STAFF_ROLES), updateRequestStatus);
-router.post('/:id/cancel', authenticate, authorize(...STAFF_ROLES), cancelRequest);
+router.patch('/:id/status', ...staff, updateRequestStatus);
+router.post('/:id/cancel', ...staff, cancelRequest);
 
 // Contact matched donors for a request
-router.post('/:id/contact', authenticate, authorize(...STAFF_ROLES), contactMatchedDonors);
-router.get('/:id/matched-donors', authenticate, authorize(...STAFF_ROLES), getMatchedDonorsForRequest);
-router.post('/:id/revalidate-matches', authenticate, authorize(...STAFF_ROLES), revalidateMatches);
+router.post('/:id/contact', ...staff, contactMatchedDonors);
+router.get('/:id/matched-donors', ...staff, getMatchedDonorsForRequest);
+router.post('/:id/revalidate-matches', ...staff, revalidateMatches);
 
 // SOS emergency broadcast & auto-escalation
-router.post('/:id/sos-broadcast', authenticate, authorize(...STAFF_ROLES), sosEmergencyBroadcast);
-router.post('/:id/escalate', authenticate, authorize(...STAFF_ROLES), escalateRequest);
+router.post('/:id/sos-broadcast', ...staff, sosEmergencyBroadcast);
+router.post('/:id/escalate', ...staff, escalateRequest);
 
 // Donor responses for a request
 router.post('/:id/responses', authenticate, authorize('donor'), respondToRequest);
-router.get('/:id/responses', authenticate, authorize(...STAFF_ROLES), getRequestResponses);
+router.get('/:id/responses', ...staff, getRequestResponses);
 
 module.exports = router;

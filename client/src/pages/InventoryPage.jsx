@@ -25,8 +25,8 @@ const COMPONENT_TYPES = [
 ];
 
 export const InventoryPage = () => {
-  const { user, isAdmin } = useAuth();
-  const canEdit = isAdmin || user?.role === 'hospital_admin';
+  const { user, isAdmin, isHospitalStaff } = useAuth();
+  const canEdit = user?.role === 'hospital_admin';
   const [organizations, setOrganizations] = useState([]);
   const [organizationId, setOrganizationId] = useState(user?.organizationId || '');
   const [error, setError] = useState('');
@@ -145,13 +145,13 @@ export const InventoryPage = () => {
           </p>
         </div>
 
-        <button
+        {isHospitalStaff && <button
           disabled={!organizationId}
           onClick={() => setShowAddModal(true)}
           className="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-md shadow-rose-600/20 flex items-center gap-2 transition shrink-0"
         >
-          <Plus className="w-4 h-4" /> Add Inventory Unit
-        </button>
+          <Plus className="w-4 h-4" /> Add inventory batch
+        </button>}
       </div>
 
       {isAdmin && (

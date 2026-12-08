@@ -87,7 +87,7 @@ const runTests = async () => {
         name: 'Nurse Alice (Hospital A)',
         email: 'staff.a@hosp-a.org',
         password: 'password123',
-        role: 'requester',
+        role: 'hospital_staff',
         organizationId: hospitalA._id,
         status: 'active',
       });
@@ -100,9 +100,18 @@ const runTests = async () => {
         name: 'Dr. Bob (Hospital B)',
         email: 'staff.b@hosp-b.org',
         password: 'password123',
-        role: 'requester',
+        role: 'hospital_staff',
         organizationId: hospitalB._id,
         status: 'active',
+      });
+    }
+
+    await User.updateMany({ _id: { $in: [staffA._id, staffB._id] } }, { role: 'hospital_staff' });
+    const requesterEmail = 'test.requester@hosp-a.org';
+    if (!(await User.exists({ email: requesterEmail }))) {
+      await User.create({
+        name: 'Hospital A Requester', email: requesterEmail,
+        password: 'password123', role: 'requester', organizationId: hospitalA._id,
       });
     }
 
@@ -163,6 +172,12 @@ const runTests = async () => {
       body: JSON.stringify({ email: 'test.donor.network@example.com', password: 'password123' }),
     }).then((r) => r.json()).then((d) => d.token);
 
+    const requesterToken = await fetch(`${baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: requesterEmail, password: 'password123' }),
+    }).then((r) => r.json()).then((d) => d.token);
+
     assert(adminToken && staffAToken && staffBToken && donorToken, 'All roles authenticated successfully with JWT tokens');
 
     // =========================================================================
@@ -196,7 +211,7 @@ const runTests = async () => {
     // Create request by Hospital A
     const reqRes = await fetch(`${baseUrl}/requests`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${staffAToken}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${requesterToken}` },
       body: JSON.stringify({
         patientName: 'Test Invitation Patient',
         bloodGroup: 'O+',
@@ -209,6 +224,12 @@ const runTests = async () => {
       }),
     }).then((r) => r.json());
     const bloodReqId = reqRes.bloodRequest._id;
+    const releaseResponse = await fetch(`${baseUrl}/requests/${bloodReqId}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${staffAToken}` },
+      body: JSON.stringify({ status: 'open' }),
+    });
+    assert(releaseResponse.ok, 'Blood bank staff publishes the internal request');
 
     // Donor responds 'accepted'
     const acceptRes = await fetch(`${baseUrl}/requests/${bloodReqId}/responses`, {

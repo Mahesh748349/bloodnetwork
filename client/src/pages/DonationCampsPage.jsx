@@ -32,16 +32,15 @@ export const DonationCampsPage = () => {
     organizerContact: '',
   });
 
-  const canManageCamps =
-    user?.role === 'hospital_admin' ||
-    user?.role === 'admin' ||
-    user?.role === 'platform_admin';
+  const canManageCamps = user?.role === 'hospital_admin' && user.organization?.status === 'active';
 
   const loadCamps = async () => {
     try {
       setLoading(true);
       setError('');
-      const res = await campService.getCamps({ status: canManageCamps ? 'all' : 'upcoming' });
+      const res = await campService.getCamps(canManageCamps
+        ? { status: 'all', organizationId: user.organizationId }
+        : { status: 'upcoming' });
       if (res.success) {
         setCamps(res.camps || []);
       }
@@ -58,13 +57,14 @@ export const DonationCampsPage = () => {
 
   const handleRegister = async (campId) => {
     try {
+      setError('');
       setActionLoading(campId);
       const res = await campService.registerForCamp(campId);
       if (res.success) {
         loadCamps();
       }
     } catch (err) {
-      alert(err.response?.data?.message || err.message);
+      setError(err.response?.data?.message || 'Could not register for this camp.');
     } finally {
       setActionLoading(null);
     }
@@ -254,7 +254,7 @@ export const DonationCampsPage = () => {
                           disabled={actionLoading === camp._id}
                           className="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-xs transition"
                         >
-                          {actionLoading === camp._id ? 'Saving...' : 'Sign Up'}
+                          {actionLoading === camp._id ? 'Saving...' : 'Register for camp'}
                         </button>
                       )}
                     </div>

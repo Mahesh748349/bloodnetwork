@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useNotifications } from '../context/NotificationContext';
+import { useAuth } from '../context/AuthContext';
 import { notificationService } from '../services/notificationService';
 import {
   Bell,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 
 export const NotificationCenterPage = () => {
+  const { isDonor } = useAuth();
   const { notifications, unreadCount, markAsRead, markAllAsRead, fetchNotifications } =
     useNotifications();
   const [filterUnreadOnly, setFilterUnreadOnly] = useState(false);
@@ -120,7 +122,9 @@ export const NotificationCenterPage = () => {
 
                     {notif.bloodRequest && (
                       <Link
-                        to={`/requests/${notif.bloodRequest._id || notif.bloodRequest}`}
+                        to={isDonor
+                          ? `/donor?request=${notif.bloodRequest._id || notif.bloodRequest}`
+                          : `/requests/${notif.bloodRequest._id || notif.bloodRequest}`}
                         className="font-bold text-rose-600 hover:text-rose-700 flex items-center gap-1"
                       >
                         View Request &rarr;

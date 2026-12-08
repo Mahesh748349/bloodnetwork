@@ -86,6 +86,8 @@ const bloodRequestSchema = new mongoose.Schema(
     status: {
       type: String,
       enum: [
+        'pending_review',
+        'stock_coordination',
         'open',
         'donors_contacted',
         'awaiting_responses',

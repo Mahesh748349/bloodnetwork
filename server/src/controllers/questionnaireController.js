@@ -1,7 +1,8 @@
 const DonorQuestionnaire = require('../models/DonorQuestionnaire');
 const BloodRequest = require('../models/BloodRequest');
+const DonorResponse = require('../models/DonorResponse');
 const DonationEvent = require('../models/DonationEvent');
-const { assertRequestAccess, assertOrganizationAccess, isPlatformAdmin } = require('../services/organizationService');
+const { assertRequestAccess, assertOrganizationAccess, donorVisibleRequestStatuses } = require('../services/organizationService');
 const { logAction } = require('../services/auditService');
 
 /**
@@ -35,38 +36,20 @@ const submitQuestionnaire = async (req, res, next) => {
       });
     }
 
-    if (bloodRequestId && !(await BloodRequest.exists({ _id: bloodRequestId }))) {
-      return res.status(404).json({ success: false, message: 'Blood request not found.' });
+    if (!bloodRequestId && !donationEventId) {
+      return res.status(400).json({ success: false, message: 'Select an accepted request or donation appointment.' });
+    }
+    if (bloodRequestId) {
+      const [request, response] = await Promise.all([
+        BloodRequest.exists({ _id: bloodRequestId, status: { $in: donorVisibleRequestStatuses }, requiredBy: { $gt: new Date() } }),
+        DonorResponse.exists({ bloodRequest: bloodRequestId, donor: req.user.id, responseStatus: 'accepted' }),
+      ]);
+      if (!request || !response) {
+        return res.status(403).json({ success: false, message: 'Accept an active donation request before submitting its questionnaire.' });
+      }
     }
     if (donationEventId && !(await DonationEvent.exists({ _id: donationEventId, donorId: req.user.id }))) {
       return res.status(404).json({ success: false, message: 'Donation event not found.' });
-    }
-
-    // Automated clinical safety pre-screening
-    const flaggedReasons = [];
-
-    if (recentIllness.hasIllness) {
-      flaggedReasons.push(`Reported recent illness: ${recentIllness.details || 'unspecified'}`);
-    }
-    if (tattooPiercingLast6m) {
-      flaggedReasons.push('Tattoo or piercing within the last 6 months (infection risk deferral window)');
-    }
-    if (alcoholLast24h) {
-      flaggedReasons.push('Alcohol intake within the last 24 hours');
-    }
-    if (pregnantOrRecentBirth) {
-      flaggedReasons.push('Pregnancy or childbirth within 12 months');
-    }
-    if (weightKg && Number(weightKg) < 45) {
-      flaggedReasons.push(`Body weight (${weightKg} kg) is below minimum safe threshold (45 kg)`);
-    }
-    if (hemoglobinSelfReport && Number(hemoglobinSelfReport) < 12.5) {
-      flaggedReasons.push(`Self-reported hemoglobin (${hemoglobinSelfReport} g/dL) is below safe cutoff (12.5 g/dL)`);
-    }
-
-    let screeningResult = 'passed';
-    if (flaggedReasons.length > 0) {
-      screeningResult = 'flagged';
     }
 
     const questionnaire = await DonorQuestionnaire.create({
@@ -85,18 +68,14 @@ const submitQuestionnaire = async (req, res, next) => {
       tattooPiercingLast6m: Boolean(tattooPiercingLast6m),
       pregnantOrRecentBirth: Boolean(pregnantOrRecentBirth),
       consentToScreening: true,
-      screeningResult,
-      flaggedReasons,
+      screeningResult: 'pending',
     });
 
     return res.status(201).json({
       success: true,
-      message:
-        screeningResult === 'passed'
-          ? 'Your questionnaire was recorded. Hospital staff will confirm eligibility at the collection site.'
-          : 'Health questionnaire flagged for clinical review prior to collection.',
-      screeningResult,
-      flaggedReasons,
+      message: 'Your questionnaire was submitted for hospital staff review.',
+      screeningResult: 'pending',
+      flaggedReasons: [],
       questionnaire,
     });
   } catch (error) {
@@ -174,15 +153,13 @@ const reviewQuestionnaire = async (req, res, next) => {
       });
     }
 
-    if (!isPlatformAdmin(req.user)) {
-      if (questionnaire.bloodRequestId) {
-        const bloodRequest = await BloodRequest.findById(questionnaire.bloodRequestId);
-        if (!bloodRequest) return res.status(404).json({ success: false, message: 'Blood request not found.' });
-        assertRequestAccess(req.user, bloodRequest);
-      } else {
-        const donation = questionnaire.donationEventId && await DonationEvent.findById(questionnaire.donationEventId);
-        assertOrganizationAccess(req.user, donation?.organizationId, 'review this questionnaire');
-      }
+    if (questionnaire.bloodRequestId) {
+      const bloodRequest = await BloodRequest.findById(questionnaire.bloodRequestId);
+      if (!bloodRequest) return res.status(404).json({ success: false, message: 'Blood request not found.' });
+      assertRequestAccess(req.user, bloodRequest);
+    } else {
+      const donation = questionnaire.donationEventId && await DonationEvent.findById(questionnaire.donationEventId);
+      assertOrganizationAccess(req.user, donation?.organizationId, 'review this questionnaire');
     }
     questionnaire.screeningResult = decision;
     questionnaire.reviewedByStaff = req.user.id;

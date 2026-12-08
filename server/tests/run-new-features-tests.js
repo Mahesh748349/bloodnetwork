@@ -4,6 +4,8 @@ const assert = require('node:assert/strict');
 const request = require('supertest');
 const mongoose = require('mongoose');
 const app = require('../src/app');
+const User = require('../src/models/User');
+const Organization = require('../src/models/Organization');
 
 const runNewFeaturesTests = async () => {
   console.log('================================================================');
@@ -17,21 +19,47 @@ const runNewFeaturesTests = async () => {
       await mongoose.connect(uri);
     }
 
-    // Authenticate test accounts
-    const adminLogin = await request(app)
-      .post('/api/auth/login')
-      .send({ email: 'admin@bloodnetwork.org', password: 'admin123' });
+    await Promise.all(mongoose.modelNames().map((name) => mongoose.model(name).init()));
+    const id = Date.now().toString(36);
+    const password = 'test-password-123';
+    const api = request(app);
+    const bearer = (token) => 'Bearer ' + token;
+    const signup = (label, fields) => api.post('/api/auth/register')
+      .send({ name: label, email: label + '.' + id + '@example.com', password, ...fields }).expect(201);
+    const admin = await User.create({ name: 'Test Admin', email: 'platform.' + id + '@example.com', password, role: 'platform_admin' });
+    const adminLogin = await api.post('/api/auth/login').send({ email: admin.email, password }).expect(200);
     const adminToken = adminLogin.body.token;
-
-    const staffLogin = await request(app)
-      .post('/api/auth/login')
-      .send({ email: 'dr.sharma@citycare.org', password: 'requester123' });
-    const staffToken = staffLogin.body.token;
-
-    const donorLogin = await request(app)
-      .post('/api/auth/login')
-      .send({ email: 'rahul.verma@example.com', password: 'donor123' });
+    const applicant = (await signup('Applicant', { role: 'requester' })).body;
+    await api.post('/api/requests').set('Authorization', bearer(applicant.token)).send({}).expect(400);
+    const application = await api.post('/api/organizations').set('Authorization', bearer(applicant.token)).send({
+      name: 'Test Training Hospital ' + id, organizationType: 'hospital', registrationIdentifier: 'TEST-' + id,
+      address: { formattedAddress: 'Training hospital' }, contactInformation: { email: 'test@example.com' }, coordinates: [77.6514, 12.9592],
+    }).expect(201);
+    const organizationId = application.body.organization._id;
+    assert.equal(application.body.organization.status, 'pending_approval');
+    await api.post('/api/organizations/me/invitations').set('Authorization', bearer(applicant.token)).send({}).expect(403);
+    await api.patch('/api/admin/organizations/' + organizationId + '/status').set('Authorization', bearer(adminToken)).send({ status: 'active' }).expect(200);
+    const newMember = async (label, role) => {
+      const email = label + '.' + id + '@example.com';
+      const created = await api.post('/api/organizations/me/invitations').set('Authorization', bearer(applicant.token)).send({ email, role }).expect(201);
+      const account = (await signup(label, { invitation: created.body.invitation })).body;
+      assert.equal(account.user.role, role);
+      assert.equal(account.user.organizationId, organizationId);
+      return account;
+    };
+    await api.post('/api/organizations/me/invitations').set('Authorization', bearer(applicant.token)).send({
+      email: 'denied@example.com', role: 'platform_admin',
+    }).expect(400);
+    const staffToken = (await newMember('staff', 'hospital_staff')).token;
+    const requesterToken = (await newMember('requester', 'requester')).token;
+    const members = await api.get('/api/organizations/me/members').set('Authorization', bearer(applicant.token)).expect(200);
+    assert.equal(members.body.members.length, 3);
+    const otherOrganization = await Organization.create({ name: 'Other Test Hospital ' + id, organizationType: 'hospital', status: 'active' });
+    const otherStaff = await User.create({ name: 'Other Staff', email: 'other.' + id + '@example.com', password, role: 'hospital_staff', organizationId: otherOrganization._id });
+    const otherLogin = await api.post('/api/auth/login').send({ email: otherStaff.email, password }).expect(200);
+    const donorLogin = await signup('Donor', { role: 'donor', bloodGroup: 'O+', coordinates: [77.65, 12.96] });
     const donorToken = donorLogin.body.token;
+    console.log('  [PASS] A new hospital can apply, receive approval, and invite scoped roles');
 
     console.log('--- Public Emergency Feed (No Auth Required) ---');
     const publicFeed = await request(app).get('/api/requests/public-feed');
@@ -112,7 +140,7 @@ const runNewFeaturesTests = async () => {
     // Schedule camp
     const createCamp = await request(app)
       .post('/api/camps')
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', bearer(applicant.token))
       .send({
         campName: 'Metro Tech Hub Community Blood Drive',
         description: 'Annual corporate blood drive',
@@ -166,31 +194,11 @@ const runNewFeaturesTests = async () => {
       throw new Error(`Leaderboard failed: ${leaderboard.status}`);
     }
 
-    console.log('\n--- Pre-Donation Digital Health Screening Questionnaire ---');
-    const screening = await request(app)
-      .post('/api/questionnaires')
-      .set('Authorization', `Bearer ${donorToken}`)
-      .send({
-        weightKg: 68,
-        bloodPressureSystolic: 120,
-        bloodPressureDiastolic: 80,
-        hemoglobinSelfReport: 14.5,
-        recentIllness: { hasIllness: false },
-        alcoholLast24h: false,
-        tattooPiercingLast6m: false,
-        consentToScreening: true,
-      });
-    if (screening.status === 201 && screening.body.screeningResult === 'passed') {
-      console.log('  [PASS] Health questionnaire recorded with its pre-screening result');
-    } else {
-      throw new Error(`Screening failed: ${screening.status}`);
-    }
-
     console.log('\n--- Emergency SOS Broadcast & Urgency Escalation ---');
     // Create an emergency request to test SOS broadcast
     const reqCreate = await request(app)
       .post('/api/requests')
-      .set('Authorization', `Bearer ${staffToken}`)
+      .set('Authorization', bearer(requesterToken))
       .send({
         patientName: 'Trauma ICU Patient 402',
         bloodGroup: 'O+',
@@ -201,11 +209,33 @@ const runNewFeaturesTests = async () => {
         requiredBy: new Date(Date.now() + 4 * 3600 * 1000),
         coordinates: [77.6514, 12.9592],
         urgency: 'critical',
-      });
+      }).expect(201);
     const requestId = reqCreate.body.bloodRequest._id;
-
-    const otherLogin = await request(app).post('/api/auth/login')
-      .send({ email: 'sarah.requester@metrohealth.org', password: 'requester123' }).expect(200);
+    const requestPath = '/api/requests/' + requestId;
+    const staffAuth = bearer(staffToken);
+    const donorAuth = bearer(donorToken);
+    assert.equal(reqCreate.body.bloodRequest.status, 'pending_review');
+    await api.get(requestPath).set('Authorization', donorAuth).expect(404);
+    await api.post(requestPath + '/sos-broadcast').set('Authorization', staffAuth).expect(400);
+    await api.patch(requestPath + '/status').set('Authorization', bearer(requesterToken)).send({ status: 'open' }).expect(403);
+    await api.patch(requestPath + '/status').set('Authorization', staffAuth).send({ status: 'stock_coordination' }).expect(409);
+    await api.patch(requestPath + '/status').set('Authorization', staffAuth).send({ status: 'open' }).expect(200);
+    const afterRelease = await api.get('/api/notifications').set('Authorization', donorAuth).expect(200);
+    assert.equal(afterRelease.body.notifications.length, 0);
+    await api.get('/api/donors/nearby').set('Authorization', bearer(requesterToken)).expect(403);
+    await api.post('/api/requests').set('Authorization', bearer(adminToken)).send({}).expect(403);
+    await api.post('/api/inventory').set('Authorization', bearer(requesterToken)).send({}).expect(403);
+    await api.post('/api/requests').set('Authorization', staffAuth).send({}).expect(403);
+    await api.post('/api/inventory').set('Authorization', bearer(applicant.token)).send({}).expect(403);
+    await api.post('/api/inventory').set('Authorization', staffAuth).send({ bloodGroup: 'A+', unitsAvailable: 5 }).expect(201);
+    const localRequest = await api.post('/api/requests').set('Authorization', bearer(requesterToken))
+      .send({ bloodGroup: 'A+', unitsRequested: 4, requiredBy: new Date(Date.now() + 86400000) }).expect(201);
+    const localPath = '/api/requests/' + localRequest.body.bloodRequest._id;
+    await api.patch(localPath + '/status').set('Authorization', staffAuth).send({ status: 'stock_coordination' }).expect(200);
+    await api.get(localPath).set('Authorization', donorAuth).expect(404);
+    await api.patch(localPath + '/status').set('Authorization', staffAuth).send({ status: 'fulfilled' }).expect(200);
+    await api.get(localPath).set('Authorization', donorAuth).expect(404);
+    console.log('  [PASS] Sufficient local stock can be coordinated and closed without donor publication');
     const otherAuth = `Bearer ${otherLogin.body.token}`;
     await request(app).get(`/api/requests/${requestId}`).set('Authorization', otherAuth).expect(403);
     await request(app).get(`/api/requests/${requestId}/matched-donors`).set('Authorization', otherAuth).expect(403);
@@ -228,14 +258,13 @@ const runNewFeaturesTests = async () => {
     assert.equal(invitations.length, 1);
     console.log('  [PASS] Direct invitations reach the donor inbox and repeated sends are deduplicated');
 
-    const donorAuth = `Bearer ${donorToken}`;
-    const staffAuth = `Bearer ${staffToken}`;
     const donorRequests = await request(app).get('/api/donors/requests').set('Authorization', donorAuth).expect(200);
     assert.equal(donorRequests.body.requests.find((entry) => entry._id === requestId)?.myResponse.responseStatus, 'contacted');
     await request(app).post(`/api/requests/${requestId}/responses`).set('Authorization', donorAuth)
       .send({ responseStatus: 'accepted' }).expect(200);
     const submission = await request(app).post('/api/questionnaires').set('Authorization', donorAuth)
       .send({ bloodRequestId: requestId, consentToScreening: true, lastMealHoursAgo: 0 }).expect(201);
+    assert.equal(submission.body.screeningResult, 'pending');
     const questionnaire = submission.body.questionnaire;
     assert.equal(questionnaire.lastMealHoursAgo, 0);
     await request(app).get(`/api/questionnaires/request/${requestId}`).set('Authorization', otherAuth).expect(403);

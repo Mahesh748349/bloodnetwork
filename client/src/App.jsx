@@ -18,6 +18,7 @@ import { AdminDashboard } from './pages/AdminDashboard';
 import { CompatibilityCalculatorPage } from './pages/CompatibilityCalculatorPage';
 import { InventoryPage } from './pages/InventoryPage';
 import { DonationCampsPage } from './pages/DonationCampsPage';
+import { OrganizationPage } from './pages/OrganizationPage';
 
 export function App() {
   return (
@@ -53,7 +54,7 @@ export function App() {
           <Route
             path="/requester"
             element={
-              <ProtectedRoute allowedRoles={['requester', 'admin', 'hospital_admin', 'hospital_staff', 'platform_admin']}>
+              <ProtectedRoute allowedRoles={['requester', 'admin', 'hospital_admin', 'hospital_staff', 'platform_admin']} requiresActiveOrganization>
                 <RequesterDashboard />
               </ProtectedRoute>
             }
@@ -61,7 +62,7 @@ export function App() {
           <Route
             path="/inventory"
             element={
-              <ProtectedRoute allowedRoles={['requester', 'admin', 'hospital_admin', 'hospital_staff', 'platform_admin']}>
+              <ProtectedRoute allowedRoles={['requester', 'admin', 'hospital_admin', 'hospital_staff', 'platform_admin']} requiresActiveOrganization>
                 <InventoryPage />
               </ProtectedRoute>
             }
@@ -77,7 +78,7 @@ export function App() {
           <Route
             path="/requests/new"
             element={
-              <ProtectedRoute allowedRoles={['requester', 'admin', 'hospital_admin', 'hospital_staff', 'platform_admin']}>
+              <ProtectedRoute allowedRoles={['requester']} requiresActiveOrganization>
                 <CreateRequestPage />
               </ProtectedRoute>
             }
@@ -85,11 +86,17 @@ export function App() {
           <Route
             path="/donors/discover"
             element={
-              <ProtectedRoute allowedRoles={['requester', 'admin', 'hospital_admin', 'hospital_staff', 'platform_admin']}>
+              <ProtectedRoute allowedRoles={['hospital_staff']} requiresActiveOrganization>
                 <NearbyDonorsPage />
               </ProtectedRoute>
             }
           />
+
+          <Route path="/organization" element={
+            <ProtectedRoute allowedRoles={['requester', 'hospital_admin', 'hospital_staff']}>
+              <OrganizationPage />
+            </ProtectedRoute>
+          } />
 
           {/* Shared Protected Routes */}
           <Route

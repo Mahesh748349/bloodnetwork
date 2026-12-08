@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth, getDashboardPath } from '../context/AuthContext';
 import { Droplet, Lock, Mail, AlertCircle, ArrowRight } from 'lucide-react';
 
@@ -8,7 +8,8 @@ const demoAccounts = import.meta.env.MODE === 'demo'
       ['Donor (O+)', 'donor.near@example.com'],
       ['Deferred Donor', 'donor.deferred@example.com'],
       ['Requester', 'requester@example.com'],
-      ['Hospital Staff', 'hospital.staff@example.com'],
+      ['Hospital Staff · Central', 'bloodbank.staff@example.com'],
+      ['Hospital Staff · East', 'hospital.staff@example.com'],
       ['Hospital Admin', 'hospital.admin@example.com'],
       ['Admin', 'admin@example.com'],
       ['Platform Admin', 'platform.admin@example.com'],
@@ -22,14 +23,11 @@ const demoAccounts = import.meta.env.MODE === 'demo'
 export const LoginPage = () => {
   const { login } = useAuth();
   const navigate = useNavigate();
-  const location = useLocation();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-
-  const from = location.state?.from;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -39,7 +37,7 @@ export const LoginPage = () => {
     try {
       const res = await login({ email, password });
       if (res.success) {
-        navigate(from || getDashboardPath(res.user.role), { replace: true });
+        navigate(getDashboardPath(res.user.role, res.user.organizationId), { replace: true });
       }
     } catch (err) {
       setError(err.response?.data?.message || 'Login failed. Please verify credentials.');

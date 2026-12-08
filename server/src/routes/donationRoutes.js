@@ -7,20 +7,20 @@ const {
   getOrganizationDonations,
   getMyDonations,
 } = require('../controllers/donationController');
-const { authenticate, authorize } = require('../middleware/auth');
+const { authenticate, authorize, requireActiveOrganization } = require('../middleware/auth');
 
 // Protected for hospital staff, requester, or admin
 router.post(
   '/',
   authenticate,
-  authorize('requester', 'hospital_staff', 'hospital_admin', 'admin', 'platform_admin'),
+  authorize('hospital_staff'), requireActiveOrganization,
   recordDonation
 );
 
 router.get(
   '/',
   authenticate,
-  authorize('requester', 'hospital_staff', 'hospital_admin', 'admin', 'platform_admin'),
+  authorize('hospital_staff', 'hospital_admin', 'admin', 'platform_admin'),
   getOrganizationDonations
 );
 
@@ -40,7 +40,7 @@ router.get(
 router.patch(
   '/:id/verify',
   authenticate,
-  authorize('requester', 'hospital_staff', 'hospital_admin', 'admin', 'platform_admin'),
+  authorize('hospital_staff'), requireActiveOrganization,
   verifyDonation
 );
 

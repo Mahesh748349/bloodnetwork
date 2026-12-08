@@ -1,5 +1,15 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const { assertOrganizationActive } = require('../services/organizationService');
+
+const requireActiveOrganization = async (req, res, next) => {
+  try {
+    await assertOrganizationActive(req.user.organizationId);
+    next();
+  } catch (error) {
+    next(error);
+  }
+};
 
 const authenticate = async (req, res, next) => {
   try {
@@ -125,4 +135,5 @@ module.exports = {
   authenticate,
   authorize,
   requireOrganizationAccess,
+  requireActiveOrganization,
 };

@@ -81,15 +81,16 @@ export const HealthQuestionnaireForm = ({ onClose, onSuccess, bloodRequestId = n
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full p-6 my-8 border border-slate-200">
+    <div role="dialog" aria-modal="true" aria-labelledby="questionnaire-title" className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 p-4">
+      <div className="mx-auto my-4 w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
         <div className="flex items-center justify-between pb-4 border-b border-slate-100">
           <div className="flex items-center gap-2 text-rose-600">
             <ShieldCheck className="w-6 h-6" />
-            <h3 className="text-lg font-bold text-slate-900">Pre-Donation Health Screening</h3>
+            <h3 id="questionnaire-title" className="text-lg font-bold text-slate-900">Pre-donation questionnaire</h3>
           </div>
           <button
             onClick={onClose}
+            aria-label="Close questionnaire"
             className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition"
           >
             <X className="w-5 h-5" />
@@ -118,7 +119,7 @@ export const HealthQuestionnaireForm = ({ onClose, onSuccess, bloodRequestId = n
             <h4 className="text-xl font-bold text-slate-900">
               {result.screeningResult === 'passed'
                 ? 'Pre-Screening Recorded'
-                : 'Clinical Review Flagged'}
+                : 'Questionnaire submitted'}
             </h4>
 
             <p className="text-sm text-slate-600 max-w-md mx-auto">{result.message}</p>

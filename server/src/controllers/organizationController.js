@@ -1,5 +1,6 @@
 const Organization = require('../models/Organization');
 const User = require('../models/User');
+const jwt = require('jsonwebtoken');
 const { logAction } = require('../services/auditService');
 
 /**
@@ -18,10 +19,17 @@ const createOrganization = async (req, res, next) => {
       coordinates,
     } = req.body;
 
-    if (!name || !organizationType) {
+    const isPlatformAdmin = ['admin', 'platform_admin'].includes(req.user.role);
+    if (!isPlatformAdmin && req.user.organizationId) {
+      return res.status(409).json({ success: false, message: 'Your account already belongs to an organization.' });
+    }
+    const incompleteApplication = !registrationIdentifier?.trim() ||
+        !address?.formattedAddress?.trim() || !contactInformation?.email?.trim() ||
+        !Array.isArray(coordinates) || coordinates.length !== 2 || !coordinates.every(Number.isFinite);
+    if (!name?.trim() || !organizationType || (!isPlatformAdmin && incompleteApplication)) {
       return res.status(400).json({
         success: false,
-        message: 'Organization name and organizationType are required',
+        message: 'Enter the organization name, type, registration ID, address, contact email, and map coordinates.',
       });
     }
 
@@ -39,7 +47,6 @@ const createOrganization = async (req, res, next) => {
         : [77.5946, 12.9716];
 
     // Determine initial status: platform admins can immediately create active orgs; others are pending
-    const isPlatformAdmin = req.user?.role === 'admin' || req.user?.role === 'platform_admin';
     const status = isPlatformAdmin ? 'active' : 'pending_approval';
 
     const organization = await Organization.create({
@@ -59,10 +66,14 @@ const createOrganization = async (req, res, next) => {
 
     // If user is logged in and not yet associated with an org, link them as hospital_admin
     if (req.user && !req.user.organizationId && !isPlatformAdmin) {
-      await User.findByIdAndUpdate(req.user._id, {
-        organizationId: organization._id,
-        role: 'hospital_admin',
-      });
+      const owner = await User.findOneAndUpdate(
+        { _id: req.user._id, organizationId: null },
+        { organizationId: organization._id, role: 'hospital_admin' }
+      );
+      if (!owner) {
+        await Organization.deleteOne({ _id: organization._id });
+        return res.status(409).json({ success: false, message: 'Your account already belongs to an organization.' });
+      }
     }
 
     if (req.user) {
@@ -84,6 +95,41 @@ const createOrganization = async (req, res, next) => {
           : 'Organization registered and submitted for platform administrator approval',
       organization,
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const listMembers = async (req, res, next) => {
+  try {
+    const members = await User.find({ organizationId: req.user.organizationId })
+      .select('name email role status').sort({ name: 1 });
+    res.json({ success: true, members });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const inviteMember = async (req, res, next) => {
+  try {
+    const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const { role } = req.body;
+    if (!/^\w+([.-]?\w+)*@\w+([.-]?\w+)*(\.\w{2,3})+$/.test(email) || !['requester', 'hospital_staff'].includes(role)) {
+      return res.status(400).json({ success: false, message: 'Enter a valid email and select Requester or Hospital Staff.' });
+    }
+    if (await User.exists({ email })) {
+      return res.status(409).json({ success: false, message: 'An account already uses this email address.' });
+    }
+    const secret = process.env.JWT_SECRET || 'emergency_blood_secret_key_change_in_production_2026';
+    const invitation = jwt.sign(
+      { email, role, organizationId: String(req.user.organizationId), issuerId: req.user.id },
+      secret, { audience: 'lifeflow-member-invitation', expiresIn: '48h' }
+    );
+    await logAction({
+      actorId: req.user.id, action: 'INVITE_ORGANIZATION_MEMBER', recordModel: 'Organization',
+      recordId: req.user.organizationId, details: { email, role }, req,
+    });
+    res.status(201).json({ success: true, invitation });
   } catch (error) {
     next(error);
   }
@@ -299,6 +345,8 @@ module.exports = {
   getMyOrganization,
   updateMyOrganization,
   getOrganizationById,
+  listMembers,
+  inviteMember,
   getAllOrganizations,
   updateOrganizationStatus,
 };

@@ -141,6 +141,7 @@ async function seedDemo() {
   const requester = await seedUser('requester', 'requester', 'Demo Requester', central._id);
   const hospitalAdmin = await seedUser('hospital_admin', 'hospital.admin', 'Demo Hospital Admin', central._id);
   const hospitalStaff = await seedUser('hospital_staff', 'hospital.staff', 'Demo Hospital Staff', east._id);
+  await seedUser('hospital_staff', 'bloodbank.staff', 'Demo Central Blood Bank Staff', central._id);
   const donors = await seedDonors(admin._id);
   const near = donors['donor.near'];
   const deferred = donors['donor.deferred'];
@@ -169,6 +170,18 @@ async function seedDemo() {
     patientName: 'Demo Radius Case', bloodGroup: 'O+', unitsRequested: 5, urgency: 'high',
     matchedDonorsCount: 2, contactedDonorsCount: 1, status: 'donors_contacted',
   });
+  await seedRequest('stock-shortfall-review', central, requester, {
+    patientName: 'Demo Internal O+ Shortfall', bloodGroup: 'O+', unitsRequested: 5, urgency: 'high',
+    status: 'pending_review',
+  });
+  await seedRequest('stock-internal-review', central, requester, {
+    patientName: 'Demo Internal A+ Stock', bloodGroup: 'A+', unitsRequested: 3,
+    status: 'pending_review',
+  });
+  const questionnaireRequest = await seedRequest('questionnaire-ready', central, requester, {
+    patientName: 'Demo Questionnaire Case', bloodGroup: 'O+', unitsRequested: 1,
+    status: 'awaiting_responses', contactedDonorsCount: 1, acceptedDonorsCount: 1,
+  });
   await seedRequest('east', east, hospitalStaff, {
     patientName: 'Demo East Case', bloodGroup: 'A+', unitsRequested: 3,
   });
@@ -189,6 +202,10 @@ async function seedDemo() {
     recipient: near.user._id, bloodRequest: radiusRequest._id, title: 'Demo donor invitation',
     message: 'LifeFlow Central Demo Hospital invited you to respond to Demo Radius Case.',
     type: 'contact_invite', channel: 'in_app',
+  });
+  await seedRecord(DonorResponse, 'questionnaire-ready', {
+    bloodRequest: questionnaireRequest._id, donor: near.user._id, donorProfile: near.profile._id,
+    responseStatus: 'accepted', respondedAt: day(0),
   });
   await seedRecord(DonorQuestionnaire, 'radius-screening', {
     donorId: near.user._id, bloodRequestId: radiusRequest._id,
@@ -218,9 +235,10 @@ async function seedDemo() {
 
   for (const [key, organization, days, createdBy] of [
     ['central', central, 14, hospitalAdmin._id], ['bank', bank, 28, platformAdmin._id],
+    ['workflow', central, 42, hospitalAdmin._id],
   ]) {
     await seedRecord(DonationCamp, key, {
-      organizationId: organization._id, campName: `${organization.name} Camp`,
+      organizationId: organization._id, campName: key === 'workflow' ? 'LifeFlow Community Demo Camp' : `${organization.name} Camp`,
       location: { address: organization.address.formattedAddress, city: 'Bengaluru', coordinates: organization.location },
       scheduledDate: day(days), endDate: new Date(day(days).getTime() + 4 * 3_600_000),
       organizerContact: organization.contactInformation.email, createdBy,

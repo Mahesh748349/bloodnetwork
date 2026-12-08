@@ -5,16 +5,20 @@ const {
   getMyOrganization,
   updateMyOrganization,
   getOrganizationById,
+  listMembers,
+  inviteMember,
 } = require('../controllers/organizationController');
-const { authenticate, authorize } = require('../middleware/auth');
+const { authenticate, authorize, requireActiveOrganization } = require('../middleware/auth');
 
 router.post(
   '/',
   authenticate,
-  authorize('requester', 'admin', 'platform_admin', 'hospital_admin'),
+  authorize('requester', 'admin', 'platform_admin'),
   createOrganization
 );
 router.get('/me', authenticate, getMyOrganization);
+router.get('/me/members', authenticate, authorize('hospital_admin'), requireActiveOrganization, listMembers);
+router.post('/me/invitations', authenticate, authorize('hospital_admin'), requireActiveOrganization, inviteMember);
 router.patch(
   '/me',
   authenticate,

@@ -204,6 +204,12 @@ const updateInventoryEntry = async (req, res, next) => {
     if (notes !== undefined) entry.notes = notes;
 
     await entry.save();
+    await logAction({
+      actorId: req.user.id, action: 'UPDATE_INVENTORY', recordModel: 'Organization',
+      recordId: entry.organizationId,
+      details: { inventoryId: entry.id, unitsAvailable: entry.unitsAvailable, status: entry.status },
+      req,
+    });
 
     return res.status(200).json({
       success: true,
@@ -289,15 +295,7 @@ const checkInventoryForRequest = async (req, res, next) => {
       });
     }
 
-    const availableEntries = await BloodInventory.find({
-      organizationId: orgId,
-      bloodGroup,
-      componentType,
-      status: 'available',
-      expiryDate: { $gt: new Date() },
-    });
-
-    const totalAvailable = availableEntries.reduce((sum, item) => sum + item.unitsAvailable, 0);
+    const totalAvailable = await BloodInventory.countAvailableUnits(orgId, bloodGroup, componentType);
     const canServe = totalAvailable >= Number(unitsRequested);
 
     return res.status(200).json({

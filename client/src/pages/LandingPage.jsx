@@ -48,7 +48,7 @@ export const LandingPage = () => {
       setDemoLoginLoading(true);
       const res = await login({ email, password });
       if (res.success) {
-        navigate(getDashboardPath(res.user.role));
+        navigate(getDashboardPath(res.user.role, res.user.organizationId));
       }
     } catch (err) {
       console.error(err);
@@ -109,7 +109,7 @@ export const LandingPage = () => {
                   </>
                 ) : (
                   <Link
-                    to={getDashboardPath(user.role)}
+                    to={getDashboardPath(user.role, user.organizationId)}
                     className="px-6 py-3.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold shadow-lg transition flex items-center gap-2"
                   >
                     Go to {user.role.toUpperCase()} Dashboard
@@ -238,12 +238,12 @@ export const LandingPage = () => {
               Active Emergency Requests
             </h2>
           </div>
-          <Link
-            to="/requests/new"
+          {(!user || (user.role === 'requester' && user.organization?.status === 'active')) && <Link
+            to={user ? '/requests/new' : '/register?organization=1'}
             className="text-sm font-bold text-rose-600 hover:text-rose-700 flex items-center gap-1"
           >
-            Create an Emergency Request &rarr;
-          </Link>
+            {user ? 'Submit a Blood Request' : 'Apply for Organization Access'} &rarr;
+          </Link>}
         </div>
 
         {loadingRequests ? (

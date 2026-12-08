@@ -9,20 +9,24 @@ import {
   LogOut,
   Menu,
   X,
-  Compass,
-  PlusCircle,
-  Shield,
-  Activity,
-  HeartHandshake,
 } from 'lucide-react';
 
 export const Navbar = () => {
-  const { user, donorProfile, logout, updateDonorAvailability, isDonor, isRequester, isAdmin } =
+  const { user, donorProfile, logout, updateDonorAvailability, isDonor, isRequester, isAdmin, isHospitalStaff } =
     useAuth();
   const { unreadCount } = useNotifications();
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toggleLoading, setToggleLoading] = useState(false);
+  const activeOrganization = user?.organization?.status === 'active';
+  const hospitalAdmin = user?.role === 'hospital_admin';
+  const roleLinks = [];
+  if (isDonor) roleLinks.push(['/donor', 'Donor Dashboard'], ['/camps', 'Donation Camps']);
+  if (isRequester && activeOrganization) roleLinks.push(['/requester', 'My Requests'], ['/requests/new', 'Submit Request'], ['/inventory', 'Stock']);
+  if (isHospitalStaff && activeOrganization) roleLinks.push(['/requester', 'Request Queue'], ['/inventory', 'Inventory'], ['/donors/discover', 'Find Donors']);
+  if (hospitalAdmin && activeOrganization) roleLinks.push(['/organization', 'Hospital Team'], ['/inventory', 'Inventory'], ['/camps', 'Camps']);
+  if (!activeOrganization && (isRequester || isHospitalStaff || hospitalAdmin)) roleLinks.push(['/organization', 'Organization Access']);
+  if (isAdmin) roleLinks.push(['/admin', 'Admin Control'], ['/requester', 'Network Requests'], ['/inventory', 'Network Inventory']);
 
   const handleAvailabilityToggle = async () => {
     if (!donorProfile || toggleLoading) return;
@@ -77,68 +81,11 @@ export const Navbar = () => {
                 Compatibility
               </Link>
 
-              {user && (
-                <>
-                  <Link
-                    to="/camps"
-                    className="px-3 py-2 rounded-lg text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition flex items-center gap-1"
-                  >
-                    Camps
-                  </Link>
-
-                  {isDonor && (
-                    <Link
-                      to="/donor"
-                      className="px-3 py-2 rounded-lg text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition flex items-center gap-1.5"
-                    >
-                      <Activity className="w-4 h-4 text-rose-500" />
-                      Donor Dashboard
-                    </Link>
-                  )}
-
-                  {(isRequester || isAdmin) && (
-                    <>
-                      <Link
-                        to="/inventory"
-                        className="px-3 py-2 rounded-lg text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition flex items-center gap-1.5"
-                      >
-                        Inventory
-                      </Link>
-                      <Link
-                        to="/requester"
-                        className="px-3 py-2 rounded-lg text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition flex items-center gap-1.5"
-                      >
-                        <HeartHandshake className="w-4 h-4 text-rose-500" />
-                        My Requests
-                      </Link>
-                      <Link
-                        to="/donors/discover"
-                        className="px-3 py-2 rounded-lg text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition flex items-center gap-1.5"
-                      >
-                        <Compass className="w-4 h-4 text-blue-500" />
-                        Match Donors
-                      </Link>
-                      <Link
-                        to="/requests/new"
-                        className="px-3 py-2 rounded-lg text-sm font-medium text-rose-600 hover:bg-rose-50 transition flex items-center gap-1.5"
-                      >
-                        <PlusCircle className="w-4 h-4" />
-                        New Emergency Request
-                      </Link>
-                    </>
-                  )}
-
-                  {isAdmin && (
-                    <Link
-                      to="/admin"
-                      className="px-3 py-2 rounded-lg text-sm font-medium text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100/70 transition flex items-center gap-1.5"
-                    >
-                      <Shield className="w-4 h-4 text-indigo-600" />
-                      Admin Control
-                    </Link>
-                  )}
-                </>
-              )}
+              {roleLinks.map(([path, label]) => (
+                <Link key={path} to={path} className="whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100">
+                  {label}
+                </Link>
+              ))}
             </nav>
           </div>
 
@@ -232,6 +179,8 @@ export const Navbar = () => {
             {/* Mobile menu trigger */}
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              aria-label="Toggle navigation"
+              aria-expanded={mobileMenuOpen}
               className="md:hidden p-2 text-slate-500 hover:bg-slate-100 rounded-xl"
             >
               {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
@@ -271,41 +220,12 @@ export const Navbar = () => {
                   </>
                 )}
 
-                {(isRequester || isAdmin) && (
-                  <>
-                    <Link
-                      to="/requester"
-                      onClick={() => setMobileMenuOpen(false)}
-                      className="block px-3 py-2 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-100"
-                    >
-                      My Requests
-                    </Link>
-                    <Link
-                      to="/donors/discover"
-                      onClick={() => setMobileMenuOpen(false)}
-                      className="block px-3 py-2 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-100"
-                    >
-                      Find Nearby Donors
-                    </Link>
-                    <Link
-                      to="/requests/new"
-                      onClick={() => setMobileMenuOpen(false)}
-                      className="block px-3 py-2 rounded-lg text-sm font-medium text-rose-600 hover:bg-rose-50"
-                    >
-                      + Create Emergency Request
-                    </Link>
-                  </>
-                )}
-
-                {isAdmin && (
-                  <Link
-                    to="/admin"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="block px-3 py-2 rounded-lg text-sm font-medium text-indigo-700 hover:bg-indigo-50"
-                  >
-                    Admin Dashboard & Audit Logs
+                {roleLinks.filter(([path]) => path !== '/donor').map(([path, label]) => (
+                  <Link key={path} to={path} onClick={() => setMobileMenuOpen(false)}
+                    className="block rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100">
+                    {label}
                   </Link>
-                )}
+                ))}
 
                 <Link
                   to="/notifications"

@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { organizationService } from '../services/organizationService';
 import { useAuth } from '../context/AuthContext';
 import { requestService } from '../services/requestService';
 import { donationService } from '../services/donationService';
@@ -24,11 +23,9 @@ import {
 } from 'lucide-react';
 
 export const RequesterDashboard = () => {
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, isRequester, isHospitalStaff } = useAuth();
   const [searchParams] = useSearchParams();
   const linkedDonor = searchParams.get('donorId');
-  const [organizations, setOrganizations] = useState([]);
-  const [organizationId, setOrganizationId] = useState(user?.organizationId || '');
   const [requests, setRequests] = useState([]);
   const [donations, setDonations] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -36,7 +33,7 @@ export const RequesterDashboard = () => {
   const [activeTab, setActiveTab] = useState('requests'); // 'requests' | 'donations'
 
   // Donation Recording Modal
-  const [recordModalOpen, setRecordModalOpen] = useState(Boolean(linkedDonor));
+  const [recordModalOpen, setRecordModalOpen] = useState(isHospitalStaff && Boolean(linkedDonor));
   const [donorUserId, setDonorUserId] = useState(linkedDonor || '');
   const [donationType, setDonationType] = useState('whole_blood');
   const [unitsCollected, setUnitsCollected] = useState(1);
@@ -46,23 +43,25 @@ export const RequesterDashboard = () => {
   const [recordingSubmitting, setRecordingSubmitting] = useState(false);
   const [verifyingId, setVerifyingId] = useState(null);
   const [successBanner, setSuccessBanner] = useState('');
+  const [loadError, setLoadError] = useState('');
 
   const fetchDashboardData = async () => {
     try {
       setLoading(true);
-      const params = { myRequestsOnly: 'true' };
+      setLoadError('');
+      const params = isRequester ? { myRequestsOnly: 'true' } : {};
       if (statusFilter !== 'all') {
         params.status = statusFilter;
       }
       const [reqRes, donRes] = await Promise.all([
         requestService.getRequests(params),
-        donationService.getOrganizationDonations().catch(() => ({ success: false })),
+        isRequester ? Promise.resolve({ success: false }) : donationService.getOrganizationDonations(),
       ]);
 
       if (reqRes.success) setRequests(reqRes.requests || []);
       if (donRes.success) setDonations(donRes.donations || []);
     } catch (err) {
-      console.error(err);
+      setLoadError(err.response?.data?.message || 'Could not load the dashboard.');
     } finally {
       setLoading(false);
     }
@@ -70,16 +69,7 @@ export const RequesterDashboard = () => {
 
   useEffect(() => {
     fetchDashboardData();
-  }, [statusFilter]);
-
-  useEffect(() => {
-    if (!isAdmin) return;
-    organizationService.getAllOrganizations({ status: 'active' }).then(({ organizations: result }) => {
-      setOrganizations(result);
-      const linkedOrg = searchParams.get('organizationId');
-      if (result.some((org) => org._id === linkedOrg)) setOrganizationId(linkedOrg);
-    }).catch((err) => console.error('Could not load hospitals', err));
-  }, [isAdmin, searchParams]);
+  }, [statusFilter, isRequester]);
 
   const handleRecordDonation = async (e) => {
     e.preventDefault();
@@ -91,7 +81,6 @@ export const RequesterDashboard = () => {
     try {
       const payload = {
         donorId: donorUserId.trim(),
-        organizationId: isAdmin ? organizationId : undefined,
         bloodRequestId: donorUserId.trim() === linkedDonor ? searchParams.get('requestId') : undefined,
         donationType,
         unitsCollected: Number(unitsCollected) || 1,
@@ -138,13 +127,14 @@ export const RequesterDashboard = () => {
   };
 
   const activeCount = requests.filter((r) =>
-    ['open', 'donors_contacted', 'awaiting_responses', 'coordination_in_progress'].includes(r.status)
+    ['pending_review', 'stock_coordination', 'open', 'donors_contacted', 'awaiting_responses', 'coordination_in_progress'].includes(r.status)
   ).length;
 
   const fulfilledCount = requests.filter((r) => r.status === 'fulfilled').length;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+      {loadError && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{loadError}</p>}
       {/* Success Notification Banner */}
       {successBanner && (
         <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-semibold flex items-center justify-between shadow-xs">
@@ -166,15 +156,15 @@ export const RequesterDashboard = () => {
             {user?.organization?.name || 'Hospital Blood Bank Node'}
           </div>
           <h1 className="text-2xl font-extrabold text-slate-900">
-            Multi-Hospital Coordination Dashboard
+            {isRequester ? 'My Blood Requests' : isHospitalStaff ? 'Hospital Blood Bank Queue' : isAdmin ? 'Network Request Activity' : 'Hospital Request Activity'}
           </h1>
           <p className="text-xs text-slate-600 mt-0.5">
-            Cross-hospital blood requests, donor verification, and centralized deferral management
+            {isRequester ? 'Submit requests to your blood bank and track its decisions.' : isHospitalStaff ? 'Review requests, check stock, and coordinate collections.' : 'View request status and recorded donations.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <button
+          {isHospitalStaff && <><button
             onClick={() => setRecordModalOpen(true)}
             className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-md shadow-indigo-600/20"
           >
@@ -189,26 +179,28 @@ export const RequesterDashboard = () => {
             <Compass className="w-4 h-4 text-blue-600" />
             Discover Donors
           </Link>
+          <Link to="/inventory" className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold">Manage inventory</Link>
+          </>}
 
-          <Link
+          {isRequester && <Link
             to="/requests/new"
             className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-md shadow-rose-600/25"
           >
             <PlusCircle className="w-4 h-4" />
-            New Emergency Request
-          </Link>
+            Submit Blood Request
+          </Link>}
         </div>
       </div>
 
       {/* Multi-hospital Deferral Enforcement Alert */}
-      <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-slate-700 text-xs flex items-center justify-between gap-4">
+      {isHospitalStaff && <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-slate-700 text-xs flex items-center justify-between gap-4">
         <div className="flex items-center gap-2.5">
           <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0" />
           <span>
             <strong>Centralized Deferral Protection Active:</strong> Donors who recently donated at any participating hospital in the network are automatically excluded from search results until their deferral period ends.
           </span>
         </div>
-      </div>
+      </div>}
 
       {/* Summary Metrics */}
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
@@ -273,7 +265,7 @@ export const RequesterDashboard = () => {
         >
           Hospital Requests ({requests.length})
         </button>
-        <button
+        {!isRequester && <button
           onClick={() => setActiveTab('donations')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition ${
             activeTab === 'donations'
@@ -282,7 +274,7 @@ export const RequesterDashboard = () => {
           }`}
         >
           Recorded Donations & Events ({donations.length})
-        </button>
+        </button>}
       </div>
 
       {activeTab === 'requests' ? (
@@ -290,7 +282,7 @@ export const RequesterDashboard = () => {
           {/* Request Filter Tabs */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
             <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl text-xs">
-              {['all', 'open', 'donors_contacted', 'coordination_in_progress', 'fulfilled', 'cancelled'].map(
+              {['all', 'pending_review', 'stock_coordination', 'open', 'donors_contacted', 'awaiting_responses', 'coordination_in_progress', 'fulfilled', 'cancelled'].map(
                 (tab) => (
                   <button
                     key={tab}
@@ -301,7 +293,7 @@ export const RequesterDashboard = () => {
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    {tab.replace('_', ' ')}
+                    {tab.replaceAll('_', ' ')}
                   </button>
                 )
               )}
@@ -337,7 +329,7 @@ export const RequesterDashboard = () => {
                             {req.unitsRequested} {req.unitsRequested === 1 ? 'Unit' : 'Units'} Needed
                           </span>
                           <span className="text-3xs text-slate-600 uppercase tracking-wider">
-                            Patient: {req.patientName}
+                            Case: {req.patientName}
                           </span>
                         </div>
                       </div>
@@ -390,7 +382,7 @@ export const RequesterDashboard = () => {
                       to={`/requests/${req._id}`}
                       className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs"
                     >
-                      Manage & Match
+                      {isHospitalStaff ? (req.status === 'pending_review' ? 'Review Request' : 'Open Request') : 'View Request'}
                       <ArrowRight className="w-3.5 h-3.5" />
                     </Link>
                   </div>
@@ -401,15 +393,12 @@ export const RequesterDashboard = () => {
             <div className="text-center py-16 bg-white rounded-3xl border border-dashed border-slate-200 p-8 space-y-3">
               <Clock className="w-10 h-10 text-slate-300 mx-auto" />
               <h3 className="font-bold text-slate-900">No requests found in this category</h3>
-              <p className="text-xs text-slate-600 max-w-sm mx-auto">
-                You can create a new emergency blood request whenever blood units are required for patient treatment.
-              </p>
-              <Link
+              {isRequester && <Link
                 to="/requests/new"
                 className="inline-block mt-2 px-4 py-2 bg-rose-600 text-white rounded-xl text-xs font-bold hover:bg-rose-700 transition"
               >
-                Create New Request
-              </Link>
+                Submit a Blood Request
+              </Link>}
             </div>
           )}
         </div>
@@ -423,12 +412,12 @@ export const RequesterDashboard = () => {
                 Audit trail of completed and verified donation events that trigger centralized deferrals
               </p>
             </div>
-            <button
+            {isHospitalStaff && <button
               onClick={() => setRecordModalOpen(true)}
               className="px-3.5 py-1.5 bg-indigo-600 text-white rounded-xl text-xs font-bold hover:bg-indigo-700"
             >
               + Record Donation
-            </button>
+            </button>}
           </div>
 
           {donations.length > 0 ? (
@@ -472,7 +461,7 @@ export const RequesterDashboard = () => {
                         {d.deferralRuleVersion ? `v${d.deferralRuleVersion}` : 'Standard'}
                       </td>
                       <td className="py-3 px-4">
-                        {['completed', 'scheduled'].includes(d.status) && (
+                        {isHospitalStaff && ['completed', 'scheduled'].includes(d.status) && (
                           <button type="button" disabled={verifyingId === d._id} onClick={() => verifyRecordedDonation(d._id)}
                             className="font-semibold text-rose-700">Verify donation</button>
                         )}
@@ -491,19 +480,13 @@ export const RequesterDashboard = () => {
       )}
 
       {/* Record Verified Donation Modal */}
-      <Modal
+      {isHospitalStaff && <Modal
         isOpen={recordModalOpen}
         onClose={() => setRecordModalOpen(false)}
         title="Record & Verify Blood Donation Event"
       >
         <form onSubmit={handleRecordDonation} className="space-y-4">
-          {isAdmin && <label className="block text-xs font-bold text-slate-700">Hospital
-            <select required value={organizationId} onChange={(event) => setOrganizationId(event.target.value)}
-              className="mt-1 w-full rounded-xl border border-slate-300 p-2">
-              <option value="">Select a hospital</option>
-              {organizations.map((org) => <option key={org._id} value={org._id}>{org.name}</option>)}
-            </select>
-          </label>}
+
           <p className="text-xs text-slate-600">
             Confirming that a donation has actually occurred will automatically calculate and enforce the post-donation deferral across all participating hospitals.
           </p>
@@ -616,7 +599,7 @@ export const RequesterDashboard = () => {
             </button>
           </div>
         </form>
-      </Modal>
+      </Modal>}
     </div>
   );
 };

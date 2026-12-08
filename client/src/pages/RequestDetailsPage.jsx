@@ -3,6 +3,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { questionnaireService } from '../services/questionnaireService';
 import { requestService } from '../services/requestService';
+import { inventoryService } from '../services/inventoryService';
 import { BloodGroupBadge } from '../components/BloodGroupBadge';
 import { StatusBadge, UrgencyBadge } from '../components/StatusBadge';
 import { LeafletMap } from '../components/LeafletMap';
@@ -28,7 +29,7 @@ import {
 export const RequestDetailsPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user, isAdmin, isDonor } = useAuth();
+  const { isHospitalStaff, isDonor } = useAuth();
   const dashboardPath = isDonor ? '/donor' : '/requester';
 
   const [request, setRequest] = useState(null);
@@ -39,6 +40,8 @@ export const RequestDetailsPage = () => {
   const [reviewing, setReviewing] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [stock, setStock] = useState(null);
+  const [stockError, setStockError] = useState('');
 
   // Status transition state
   const [statusModalOpen, setStatusModalOpen] = useState(false);
@@ -96,13 +99,26 @@ export const RequestDetailsPage = () => {
       setMatchedDonors([]);
       setScreenings([]);
       setScreeningError('');
+      setStock(null);
+      setStockError('');
       const res = await requestService.getRequestById(id);
       if (res.success) {
         setRequest(res.bloodRequest);
         setResponses(res.responses || []);
 
         // Load nearby matched donors for this request
-        if (isDonor) return;
+        if (!isHospitalStaff) return;
+        if (['pending_review', 'stock_coordination'].includes(res.bloodRequest.status)) {
+          try {
+            setStock(await inventoryService.checkForRequest({
+              bloodGroup: res.bloodRequest.bloodGroup,
+              unitsRequested: res.bloodRequest.unitsRequested,
+            }));
+          } catch (err) {
+            setStockError(err.response?.data?.message || 'Could not check local stock.');
+          }
+          return;
+        }
         try {
           const result = await questionnaireService.getQuestionnaireByRequest(id);
           setScreenings(result.questionnaires);
@@ -128,7 +144,7 @@ export const RequestDetailsPage = () => {
 
   useEffect(() => {
     fetchRequestDetails();
-  }, [id]);
+  }, [id, isHospitalStaff]);
 
   const handleUpdateStatus = async (e) => {
     e.preventDefault();
@@ -190,9 +206,9 @@ export const RequestDetailsPage = () => {
     }
   };
 
-  const isOwnerOrAdmin =
-    request && !isDonor && (isAdmin || request.requester?._id === user?.id ||
-      (user?.organizationId && request.organizationId === user.organizationId));
+  const published = ['open', 'donors_contacted', 'awaiting_responses', 'coordination_in_progress'].includes(request?.status);
+  const reviewingStock = ['pending_review', 'stock_coordination'].includes(request?.status);
+  const inviteEnabled = published && new Date(request?.requiredBy) > new Date();
 
   if (loading) {
     return (
@@ -278,12 +294,12 @@ export const RequestDetailsPage = () => {
           </div>
 
           {/* Lifecycle State Machine Actions for Owner/Admin */}
-          {isOwnerOrAdmin && !['fulfilled', 'cancelled'].includes(request.status) && (
+          {isHospitalStaff && published && (
             <div className="flex flex-wrap items-center gap-2">
               {/* SOS Emergency Broadcast */}
               <button
                 onClick={handleSosBroadcast}
-                disabled={sosLoading}
+                disabled={sosLoading || !inviteEnabled}
                 className="px-3.5 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-md shadow-red-600/30 animate-pulse"
               >
                 <Radio className="w-3.5 h-3.5" />
@@ -293,7 +309,7 @@ export const RequestDetailsPage = () => {
               {/* Urgency Escalation */}
               <button
                 onClick={handleEscalate}
-                disabled={escalateLoading}
+                disabled={escalateLoading || !inviteEnabled}
                 className="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs"
               >
                 <Zap className="w-3.5 h-3.5" />
@@ -312,6 +328,7 @@ export const RequestDetailsPage = () => {
               </button>
 
               <button
+                disabled={request.status !== 'coordination_in_progress'}
                 onClick={() => {
                   setSelectedStatus('fulfilled');
                   setStatusModalOpen(true);
@@ -319,7 +336,7 @@ export const RequestDetailsPage = () => {
                 className="px-3.5 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1 shadow-xs"
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                Mark Fulfilled & Transfused
+                Mark fulfilled
               </button>
 
               <button
@@ -338,7 +355,7 @@ export const RequestDetailsPage = () => {
         {/* Request Metadata Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 text-xs">
           <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100">
-            <span className="text-slate-600 font-bold block mb-1">Patient Alias / Diagnosis</span>
+            <span className="text-slate-600 font-bold block mb-1">Internal case reference</span>
             <span className="text-slate-900 font-extrabold text-sm">{request.patientName}</span>
           </div>
 
@@ -377,7 +394,35 @@ export const RequestDetailsPage = () => {
         )}
       </div>
 
+      {isDonor && published && <Link to={`/donor?request=${id}`}
+        className="inline-block rounded-lg bg-rose-700 px-4 py-2 text-sm font-semibold text-white">
+        Respond in Donor Dashboard
+      </Link>}
+
+      {reviewingStock && <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5">
+        <h2 className="font-bold">{request.status === 'pending_review' ? 'Blood bank review' : 'Local stock coordination'}</h2>
+        <p className="text-sm text-slate-600">This request is internal to the hospital.</p>
+        {stockError && <p role="alert" className="text-sm text-rose-700">{stockError}</p>}
+        {stock && <p className="text-sm text-slate-700">
+          {stock.availableUnits} available {request.bloodGroup} whole blood units · {stock.unitsRequested} requested · {stock.shortfall} short
+        </p>}
+        {isHospitalStaff && <div className="flex flex-wrap gap-2">
+          {request.status === 'pending_review' && <button type="button" disabled={!stock?.canServeFromStock}
+            onClick={() => { setSelectedStatus('stock_coordination'); setStatusModalOpen(true); }}
+            className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white disabled:opacity-40">Coordinate from local stock</button>}
+          {request.status === 'stock_coordination' && <button type="button"
+            onClick={() => { setSelectedStatus('fulfilled'); setStatusModalOpen(true); }}
+            className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white">Mark fulfilled</button>}
+          <button type="button" disabled={new Date(request.requiredBy) <= new Date()}
+            onClick={() => { setSelectedStatus('open'); setStatusModalOpen(true); }}
+            className="rounded-lg bg-rose-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-40">Publish for donor outreach</button>
+          <button type="button" onClick={() => { setSelectedStatus('cancelled'); setStatusModalOpen(true); }}
+            className="rounded-lg border px-3 py-2 text-xs font-bold">Cancel request</button>
+        </div>}
+      </section>}
+
       {/* Hospital Map & Matched Donors Discovery */}
+      {isHospitalStaff && inviteEnabled && (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
         <div className="lg:col-span-7 bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-3">
           <div className="flex items-center justify-between">
@@ -386,7 +431,7 @@ export const RequestDetailsPage = () => {
               Hospital Location & Vicinity Donors
             </h3>
             <span className="text-2xs text-slate-600 font-mono">
-              35 km Proximity Radius
+              40 km Proximity Radius
             </span>
           </div>
 
@@ -394,7 +439,7 @@ export const RequestDetailsPage = () => {
             center={[hospitalCoords[1], hospitalCoords[0]]}
             zoom={12}
             height="340px"
-            radiusKm={35}
+            radiusKm={40}
             hospitalMarker={{
               lat: hospitalCoords[1],
               lng: hospitalCoords[0],
@@ -416,7 +461,7 @@ export const RequestDetailsPage = () => {
                 <p className="text-2xs text-slate-600">Available donors sorted by distance</p>
               </div>
 
-              {matchedDonors.length > 0 && isOwnerOrAdmin && (
+              {matchedDonors.length > 0 && (
                 <button
                   type="button"
                   onClick={() => {
@@ -465,8 +510,10 @@ export const RequestDetailsPage = () => {
           </div>
         </div>
       </div>
+      )}
 
       {/* Feature 6: Donor Responses Tracking Table */}
+      {isHospitalStaff && !reviewingStock && (
       <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-xs space-y-4">
         <div className="flex items-center justify-between">
           <div>
@@ -522,7 +569,7 @@ export const RequestDetailsPage = () => {
                         {resp.donorNotes || '—'}
                       </td>
                       <td className="py-3 px-4">
-                        {isAccepted && isOwnerOrAdmin ? (
+                        {isAccepted ? (
                           <div className="space-y-0.5 text-2xs">
                             <div className="font-bold text-slate-900">{resp.donor?.phone || 'Phone verified'}</div>
                             <div className="text-slate-600">{resp.donor?.email}</div>
@@ -556,8 +603,9 @@ export const RequestDetailsPage = () => {
           </p>
         )}
       </div>
+      )}
 
-      {isOwnerOrAdmin && <section className="rounded-3xl border border-slate-200 bg-white p-6 space-y-3">
+      {isHospitalStaff && !reviewingStock && <section className="rounded-3xl border border-slate-200 bg-white p-6 space-y-3">
         <h2 className="font-bold">Donor questionnaires</h2>
         {screeningError && <p role="alert" className="text-sm text-rose-700">{screeningError}</p>}
         {!screeningError && screenings.length === 0 && <p className="text-sm text-slate-600">No questionnaires submitted for this request.</p>}
@@ -593,7 +641,11 @@ export const RequestDetailsPage = () => {
       >
         <form onSubmit={handleUpdateStatus} className="space-y-4">
           <p className="text-xs text-slate-600">
-            Confirming this status transition will record an administrative audit log and update donor visibility.
+            {selectedStatus === 'open'
+              ? 'This makes the request visible to donors. Use Find Donors or Contact All to send invitations after publishing.'
+              : selectedStatus === 'stock_coordination'
+                ? 'The case stays in the hospital queue. Record actual stock changes in Inventory.'
+                : 'This change is recorded in the request history.'}
           </p>
 
           <div>
@@ -604,7 +656,7 @@ export const RequestDetailsPage = () => {
               rows={3}
               value={closureNotes}
               onChange={(e) => setClosureNotes(e.target.value)}
-              placeholder="e.g. Donor arrived at blood bank, compatibility cross-match confirmed, transfusion successful."
+              placeholder="Optional note for the blood bank team"
               className="w-full p-3 rounded-xl border border-slate-300 text-xs"
             />
           </div>
@@ -648,7 +700,7 @@ export const RequestDetailsPage = () => {
               rows={3}
               value={contactCustomMsg}
               onChange={(e) => setContactCustomMsg(e.target.value)}
-              placeholder="e.g. Patient is in pre-op at Trauma ICU. Please respond if you are available to donate."
+              placeholder="e.g. Please respond if you are available to come to the hospital blood bank."
               className="w-full p-3 rounded-xl border border-slate-300 text-xs"
             />
           </div>

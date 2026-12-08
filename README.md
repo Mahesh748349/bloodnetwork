@@ -175,8 +175,8 @@ graph TD
 | **2. Donor Profiles** | Blood group categorization, GeoJSON coordinates, live availability toggle, contact preferences, and clinical verification tracking. |
 | **3. Emergency Requests** | Blood group, required units, hospital location, urgency levels (`low`, `medium`, `high`, `critical`), and required-by deadlines. |
 | **4. Rule-Based Matching** | Multi-tier matching: blood group compatibility matrix, `availabilityStatus: true` filter, configurable radius (5–100 km), distance ranking via `$geoNear`. |
-| **5. Notifications** | In-app notification center and email notifications sent on request creation, direct invitations, and donor responses. |
-| **6. Request Tracking** | Strict backend-validated lifecycle state machine: `open` &rarr; `donors_contacted` &rarr; `awaiting_responses` &rarr; `coordination_in_progress` &rarr; `fulfilled` (or `cancelled`). |
+| **5. Notifications** | In-app notifications for donor outreach and responses. Request submission creates an internal queue item. |
+| **6. Request Tracking** | Requests start in `pending_review`. Hospital staff can coordinate from local stock, publish for donor outreach, or cancel. Published requests support invitations, responses, coordination, and closure. |
 | **7. Map Interface** | Interactive Leaflet OpenStreetMap with search radius rings, hospital markers, and privacy-preserving donor proximity circles. |
 | **8. Real-Time Analytics** | Live MongoDB aggregations computing fulfillment rates, response times, blood group distributions, and an administrative audit trail. |
 
@@ -191,20 +191,10 @@ graph TD
    - View donation history and notifications.
    - Update location or deactivate profile.
 
-2. **Requester (`requester`)**
-   - Create emergency blood requests for hospitals and collection centers.
-   - Discover nearby available donors using interactive radius slider and map.
-   - Send emergency contact invitations to matched donors.
-   - Track donor responses (contacted, accepted, declined).
-   - Coordinate transfusion and transition request statuses.
-
-3. **Blood Bank Administrator (`admin`)**
-   - View live operational dashboard metrics computed from actual database records.
-   - Review and verify donor eligibility with medical screening notes.
-   - Manage reported or duplicate blood requests.
-   - Inspect the immutable audit trail of administrative actions.
-
----
+2. **Requester** submits and tracks internal requests for their active organization.
+3. **Hospital Staff** reviews stock, handles request decisions, coordinates donors, and records donations and stock receipts.
+4. **Hospital Admin** manages the organization?s team, inventory corrections, deferral review, and camps.
+5. **Admin / Platform Admin** handles organization approval, program oversight, network reporting, and audit.
 
 ## 4. Quick Demo Accounts
 
@@ -253,20 +243,20 @@ TEST SUMMARY: 18 PASSED, 0 FAILED
 - `PATCH /api/donors/availability` — Quick toggle availability boolean (Donor only).
 - `GET /api/donors/requests` — Get relevant active requests matching blood group (Donor only).
 - `GET /api/donors/history` — Get completed donation history (Donor only).
-- `GET /api/donors/nearby` — Geospatial discovery matching donors by coordinates & radius (Requester/Admin).
+- `GET /api/donors/nearby` — Geospatial discovery matching donors by coordinates and radius (Hospital Staff).
 
 ### Blood Requests
-- `POST /api/requests` — Create an emergency blood request (Requester/Admin).
+- `POST /api/requests` — Submit an internal blood request for review (Requester).
 - `GET /api/requests` — List blood requests with search/status/urgency filters.
 - `GET /api/requests/:id` — Get single request with hospital location and responses.
-- `PATCH /api/requests/:id/status` — Validated state transition (`open` &rarr; `donors_contacted` &rarr; `awaiting_responses` &rarr; `coordination_in_progress` &rarr; `fulfilled`).
+- `PATCH /api/requests/:id/status` — Update request status through review, stock coordination or outreach, and closure (Hospital Staff).
 - `POST /api/requests/:id/cancel` — Cancel active request with closure reason.
 - `POST /api/requests/:id/contact` — Dispatch invitations to matched donors.
 - `GET /api/requests/:id/matched-donors` — Discover matched donors for a specific request.
 
 ### Donor Responses
 - `POST /api/requests/:id/responses` — Donor accepts, declines, or marks unavailable (Donor only).
-- `GET /api/requests/:id/responses` — View response roster for a request (Requester/Admin).
+- `GET /api/requests/:id/responses` — View the own-hospital response roster (Hospital Staff).
 
 ### Notifications
 - `GET /api/notifications` — Fetch user notifications with unread count.
@@ -295,54 +285,39 @@ Running the ordinary demo seed again adds missing fixtures and preserves changes
 
 ### Demo accounts
 
-Select a role under **Quick Fill Demo Credentials** on [Demo Login](http://localhost:5174/login), then click **Sign In**. All of these local demo accounts use `LifeFlowDemo123!`.
+Open [Demo Login](http://localhost:5174/login), choose a button under **Quick Fill Demo Credentials**, then click **Sign In**. All demo accounts below use `LifeFlowDemo123!`.
 
-| Role | Email | Organization |
+| Role | Email | Work in LifeFlow |
 | --- | --- | --- |
-| Donor | `donor.near@example.com` | Donor network |
-| Requester | `requester@example.com` | LifeFlow Central Demo Hospital |
-| Hospital Staff | `hospital.staff@example.com` | LifeFlow East Demo Hospital |
-| Hospital Admin | `hospital.admin@example.com` | LifeFlow Central Demo Hospital |
-| Admin | `admin@example.com` | Platform-wide |
-| Platform Admin | `platform.admin@example.com` | Platform-wide |
+| Donor | donor.near@example.com | Accept or decline a published donation request, submit a questionnaire, update availability, view donation history and deferral status, and register for or withdraw from camps. |
+| Requester | requester@example.com | Submit Central hospital?s internal blood requests and track their status. View Central?s stock summary and batches. |
+| Hospital Staff ? Central | bloodbank.staff@example.com | Review Central?s request queue, check stock, publish cases, match and invite donors, review questionnaires, record or verify donations, close requests, and add inventory batches. |
+| Hospital Staff ? East | hospital.staff@example.com | Perform the same blood bank operations at East hospital. |
+| Hospital Admin | hospital.admin@example.com | Invite requesters and staff to Central, edit inventory batches, organize donation camps, and view Central?s request and donation activity. |
+| Admin | admin@example.com | Platform-wide organization approval, donor verification, deferral rules and oversight, analytics, audit logs, and read-only operational views. |
+| Platform Admin | platform.admin@example.com | Same platform-wide permissions as Admin, retained as a role alias. |
 
-Use `donor.deferred@example.com` to show the donor dashboard for someone with an active deferral. The account represents a synthetic donation recorded at East, and the deferral also applies to matching at Central.
+### Demonstrate the request handoff
 
-### Show radius matching
+1. As **Requester**, select **Submit Request**. Enter an internal case reference, blood group, whole-blood units, urgency, and deadline. The new case shows **Awaiting Blood Bank Review** and appears in Central?s blood bank queue. Donors receive nothing at this step.
+2. As **Hospital Staff ? Central**, open **Request Queue ? Demo Internal O+ Shortfall ? Review Request**. It asks for five units and shows two available, with a three-unit shortfall. On **Demo Internal A+ Stock**, staff can select **Coordinate from local stock** because there are enough units. This workflow tracks the case status. Staff record actual stock changes separately in Inventory.
+3. On the O+ case, choose **Publish for donor outreach**. The case becomes visible in the donation feed. To send an invitation, use **Contact All** on the case or select donors in **Find Donors** and attach the published request.
+4. As **Donor (O+)**, open **Donor Dashboard**. A request with an accepted response is already seeded under **Plan a donation**. Click **Submit questionnaire**. Accepting any other active matching request also opens its questionnaire. Hospital staff review submissions from the case page.
+5. In **Donor Dashboard ? Find and register for a camp**, choose **LifeFlow Community Demo Camp** and click **Register for camp**. Use **Cancel registration** to release the registration.
 
-1. Sign in as **Requester**. Open **Match Donors**, select **Central Bangalore**, choose **O+**, and leave compatible groups off.
-2. Move the **Search Radius** slider through the values below. The list refreshes with the nearest matches first.
+### Demonstrate radius matching and stock
 
-| Radius | Expected donors |
-| --- | --- |
-| 5 km | Near (3 km) |
-| 15 km | Near (3 km), Mid (12 km) |
-| 40 km | Near, Mid, Far (32 km) |
-| 75 or 100 km | Near, Mid, Far, Outer (68 km) |
+1. As **Hospital Staff ? Central**, open **Find Donors**, select **Central Bangalore** and **O+**, and leave compatible groups off. Expect one donor at **5 km**, two at **15 km**, three at **40 km**, and four at **75 or 100 km**. The exact O+ donors are at 3, 12, 32, and 68 km. At 15 km, enabling compatible groups adds an O? donor at 7 km. The unavailable and deferred donors stay out of results.
+2. Open **Inventory ? Add inventory batch** as Hospital Staff. Central has two available O+ whole-blood units and East has nine. Under **All Statuses**, Central?s O+ list also shows reserved and expired stock. The inventory has examples of whole blood, red cells, platelets, plasma, cryoprecipitate, and a discarded batch.
+3. Switch to **Hospital Admin** and select **Inventory ? Edit batch**, or use **Camps** to schedule a drive. Platform admins can compare organizations under **Network Inventory**.
 
-At 15 km, enable compatible donors to add **Demo Donor Compatible (O−)** at 7 km. The unavailable donor at 2 km and the deferred donor at 4 km are excluded. The outside donor is 110 km from the center, beyond the slider's 100 km maximum.
+### Onboard a new organization
 
-3. Go to **My Requests**, find **Demo Radius Case**, and click **Manage & Match**. It requests five O+ units. Use **Contact All** to invite additional matched donors. **Demo Donor Near** already has a seeded invitation.
-4. Switch to **Donor (O+)**, open **Notifications** to see the invitation, then go to **Donor Dashboard**. On the Central hospital's five-unit request, click **I Can Donate** and confirm. The donor can also decline or, after accepting, submit **Health pre-check for this request**.
-5. Switch back to **Requester**. Open **Demo Radius Case** to see the response, review the seeded questionnaire, and move the request to **Coordination In Progress**. From there, use **Mark Fulfilled & Transfused** when you want to demonstrate closing the fictional case.
+1. Open [Organization registration](http://localhost:5174/register?organization=1), create a coordinator account, and fill in the organization application with its name, licence or registration ID, contact information, collection site address, and coordinates.
+2. A platform admin opens **Admin Control ? Hospitals & Blood Banks**, verifies the application details, and approves the organization. The applicant can select **Refresh approval status** and then open **Hospital Team**.
+3. The hospital admin selects a role and creates an email-bound invitation link. The admin shares the link with the colleague, who uses their invited email address to set up their account. Invite a **Requester** to submit cases and **Hospital Staff** to run stock review and donor outreach.
 
-### Show inventory
-
-1. As **Requester**, open **Inventory**. Central has **2 available O+ whole-blood units**, **12 available A+ whole-blood units**, and **0 available AB− units**. The five-unit O+ case has a **three-unit shortfall** at Central. The stock-check endpoint, `POST /api/inventory/check-request`, returns these figures for `{"bloodGroup":"O+","unitsRequested":5,"componentType":"whole_blood"}`.
-2. Filter the batch table to **O+** and **All Statuses**. The four reserved and three expired O+ units appear in the batch list. Available totals include the two available units. The inventory also includes red cells, platelets, plasma, cryoprecipitate, and a discarded batch.
-3. As **Hospital Staff**, open **Inventory** to see East's **9 available O+ whole-blood units**. Use **Add Inventory Unit** to register a batch.
-4. As **Hospital Admin**, use **Edit batch** to change the available units or status at Central. As either platform-wide admin, use the **Hospital** selector to compare Central, East, and the demo blood bank.
-
-### What each role can do
-
-| Role | Supported operations and where to try them |
-| --- | --- |
-| **Donor** | In **Donor Dashboard** and **Profile**, update your profile and availability, see matching requests, respond, submit a questionnaire, and view donation history, badges, and current deferral. In **Camps**, register or cancel a registration. In **Notifications**, read invitations and updates. |
-| **Requester** | At Central, use **New Emergency Request**, **Match Donors**, and **My Requests** to create and manage requests, invite donors, view responses, review questionnaires, escalate or broadcast an SOS, and coordinate, fulfil, or cancel requests. Under **Recorded Donations & Events**, record or verify a donation. Under **Inventory**, view stock and low-stock alerts, filter batches, and add units. The API also supports checking stock for a request, looking up donor eligibility, and submitting an organization for approval. |
-| **Hospital Staff** | At East, use the same request, matching, screening, donation-recording, and inventory-add workflows. Open **Demo East Case** under **My Requests**. Stock checks, donor eligibility lookup, and shortage alerts are available through the API. Batch editing and camp management are administrator operations. |
-| **Hospital Admin** | At Central, perform the hospital staff workflows, edit inventory batches, and create camps or change their status. The API also supports updating the affiliated organization, submitting an organization for approval, viewing organization and network analytics, and creating or reviewing deferrals. |
-| **Admin** | This account has platform-wide administrator permissions. In **Admin Control**, use **Dashboard Analytics**, **Hospitals & Blood Banks**, **Medical Deferral Rules**, **Donor Verification Queue**, and **Audit Trail**. Try verifying **Demo Donor Pending Review**. The role can also manage requests, donations, inventory, and camps across organizations. |
-| **Platform Admin** | Uses the same permissions and screens as **Admin**. Try approving **LifeFlow Demo Clinic (Pending)** under **Hospitals & Blood Banks**, managing donor deferrals, or checking stock across organizations. The API provides the network inventory summary and administrative request review. |
+The workflow follows the division between hospital ordering and blood-service fulfilment described by [NHS Blood and Transplant](https://www.blood.co.uk/news-and-campaigns/the-donor/the-journey-of-blood/testing-testing-testing/). The donor screens also follow the appointment and questionnaire steps documented by [NHS Blood Donation](https://www.blood.co.uk/the-donation-process/registering-online/) and the [American Red Cross](https://www.redcrossblood.org/donate-blood/manage-my-donations/rapidpass.html).
 
 ## 8. Deployment Instructions
 

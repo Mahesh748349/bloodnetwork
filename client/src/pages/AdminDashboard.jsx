@@ -403,7 +403,7 @@ export const AdminDashboard = () => {
                   <th className="py-3 px-4">Organization Name</th>
                   <th className="py-3 px-4">Type</th>
                   <th className="py-3 px-4">Identifier</th>
-                  <th className="py-3 px-4">City</th>
+                  <th className="py-3 px-4">Collection Site and Contact</th>
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
@@ -417,7 +417,11 @@ export const AdminDashboard = () => {
                     </td>
                     <td className="py-3 px-4 capitalize">{org.organizationType?.replace('_', ' ')}</td>
                     <td className="py-3 px-4 font-mono">{org.registrationIdentifier || '—'}</td>
-                    <td className="py-3 px-4">{org.address?.city || 'Bangalore'}</td>
+                    <td className="py-3 px-4">
+                      <div>{org.address?.formattedAddress || org.address?.city || 'Address unavailable'}</div>
+                      {org.contactInformation?.email && <div className="text-slate-600">{org.contactInformation.email}</div>}
+                      {org.contactInformation?.phone && <div className="text-slate-600">{org.contactInformation.phone}</div>}
+                    </td>
                     <td className="py-3 px-4">
                       <span
                         className={`inline-flex items-center px-2 py-0.5 rounded-full text-3xs font-bold uppercase ${

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useAuth, getDashboardPath } from '../context/AuthContext';
 import {
   Droplet,
   User,
@@ -17,7 +17,9 @@ export const RegisterPage = () => {
   const { register } = useAuth();
   const navigate = useNavigate();
 
-  const [role, setRole] = useState('donor');
+  const [searchParams] = useSearchParams();
+  const invitation = searchParams.get('invitation');
+  const [role, setRole] = useState(invitation || searchParams.has('organization') ? 'requester' : 'donor');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -81,6 +83,7 @@ export const RegisterPage = () => {
         password,
         phone,
         role,
+        ...(invitation && { invitation }),
         ...(role === 'donor' && {
           bloodGroup,
           coordinates,
@@ -95,11 +98,7 @@ export const RegisterPage = () => {
 
       const res = await register(payload);
       if (res.success) {
-        if (role === 'requester') {
-          navigate('/requester');
-        } else {
-          navigate('/donor');
-        }
+        navigate(getDashboardPath(res.user.role, res.user.organizationId));
       }
     } catch (err) {
       setError(err.response?.data?.message || 'Registration failed. Please check inputs.');
@@ -119,7 +118,7 @@ export const RegisterPage = () => {
             Create an Account
           </h2>
           <p className="text-xs text-slate-600">
-            Join as a voluntary blood donor or authorized medical requester
+            {invitation ? 'Use the email address from your hospital team invitation.' : 'Register as a donor or apply for organization access.'}
           </p>
         </div>
 
@@ -131,7 +130,7 @@ export const RegisterPage = () => {
         )}
 
         {/* Role Tabs */}
-        <div className="grid grid-cols-2 gap-2 p-1.5 bg-slate-100 rounded-2xl">
+        {!invitation && <div className="grid grid-cols-2 gap-2 p-1.5 bg-slate-100 rounded-2xl">
           <button
             type="button"
             onClick={() => setRole('donor')}
@@ -152,9 +151,9 @@ export const RegisterPage = () => {
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            I am a Hospital Requester
+            Apply for Organization Access
           </button>
-        </div>
+        </div>}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

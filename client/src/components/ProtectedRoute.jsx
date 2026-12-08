@@ -1,11 +1,10 @@
 import React from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Navigate } from 'react-router-dom';
 import { useAuth, getDashboardPath } from '../context/AuthContext';
 import { ShieldAlert } from 'lucide-react';
 
-export const ProtectedRoute = ({ children, allowedRoles = [] }) => {
+export const ProtectedRoute = ({ children, allowedRoles = [], requiresActiveOrganization = false }) => {
   const { user, loading } = useAuth();
-  const location = useLocation();
 
   if (loading) {
     return (
@@ -19,7 +18,7 @@ export const ProtectedRoute = ({ children, allowedRoles = [] }) => {
   }
 
   if (!user) {
-    return <Navigate to="/login" state={{ from: location }} replace />;
+    return <Navigate to="/login" replace />;
   }
 
   if (allowedRoles.length > 0 && !allowedRoles.includes(user.role)) {
@@ -34,7 +33,7 @@ export const ProtectedRoute = ({ children, allowedRoles = [] }) => {
             Your current role (<strong>{user.role}</strong>) does not have authorization to view this coordination resource.
           </p>
           <a
-            href={getDashboardPath(user.role)}
+            href={getDashboardPath(user.role, user.organizationId)}
             className="inline-block px-5 py-2.5 bg-slate-900 text-white rounded-xl text-sm font-semibold hover:bg-slate-800 transition"
           >
             Go to Your Dashboard
@@ -42,6 +41,11 @@ export const ProtectedRoute = ({ children, allowedRoles = [] }) => {
         </div>
       </div>
     );
+  }
+
+  if (requiresActiveOrganization && ['requester', 'hospital_admin', 'hospital_staff'].includes(user.role) &&
+      user.organization?.status !== 'active') {
+    return <Navigate to="/organization" replace />;
   }
 
   return children;

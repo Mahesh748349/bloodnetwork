@@ -1,5 +1,4 @@
 const Organization = require('../models/Organization');
-const User = require('../models/User');
 
 /**
  * Check if a user is a platform-wide administrator
@@ -21,9 +20,11 @@ const canAccessOrganization = (user, organizationId) => {
 };
 
 const canManageRequest = (user, request) =>
-  user.role !== 'donor' &&
-  (String(request.requester?._id || request.requester) === user.id ||
-    canAccessOrganization(user, request.organizationId));
+  (user.role === 'requester'
+    ? String(request.requester?._id || request.requester) === user.id
+    : user.role !== 'donor' && canAccessOrganization(user, request.organizationId));
+
+const donorVisibleRequestStatuses = ['open', 'donors_contacted', 'awaiting_responses', 'coordination_in_progress'];
 
 const assertRequestAccess = (user, request) => {
   if (!canManageRequest(user, request)) {
@@ -77,5 +78,6 @@ module.exports = {
   assertRequestAccess,
   assertOrganizationAccess,
   assertOrganizationActive,
+  donorVisibleRequestStatuses,
 };
 

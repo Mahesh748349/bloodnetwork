@@ -47,7 +47,8 @@ export const NearbyDonorsPage = () => {
     try {
       const { requests: availableRequests } = await requestService.getRequests({ bloodGroup });
       setRequests(availableRequests.filter((request) =>
-        !['fulfilled', 'cancelled'].includes(request.status) && new Date(request.requiredBy) > new Date()
+        ['open', 'donors_contacted', 'awaiting_responses', 'coordination_in_progress'].includes(request.status) &&
+        new Date(request.requiredBy) > new Date()
       ));
     } catch (error) {
       setRequestError(error.response?.data?.message || 'Could not load active requests.');

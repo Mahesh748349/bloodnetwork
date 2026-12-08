@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { donorService } from '../services/donorService';
 import { requestService } from '../services/requestService';
@@ -29,6 +30,8 @@ import {
 
 export const DonorDashboard = () => {
   const { user, donorProfile, updateDonorAvailability } = useAuth();
+  const [searchParams] = useSearchParams();
+  const linkedRequest = searchParams.get('request');
 
   const [nearbyRequests, setNearbyRequests] = useState([]);
   const [donationHistory, setDonationHistory] = useState([]);
@@ -48,13 +51,14 @@ export const DonorDashboard = () => {
   const [donorNotes, setDonorNotes] = useState('');
   const [submittingResponse, setSubmittingResponse] = useState(false);
   const [actionSuccessMsg, setActionSuccessMsg] = useState('');
+  const [requestError, setRequestError] = useState('');
 
   const loadData = async () => {
     try {
       setLoading(true);
       const [reqRes, histRes, defRes, donRes, badgeRes] = await Promise.all([
         donorService.getNearbyRequests(filterAllGroups),
-        donorService.getDonationHistory(),
+        donorService.getDonationHistory().catch(() => ({ success: false })),
         donorService.getMyDeferralStatus().catch(() => ({ success: false })),
         donorService.getMyDonations().catch(() => ({ success: false })),
         badgeService.getMyBadges().catch(() => ({ success: false })),
@@ -65,8 +69,9 @@ export const DonorDashboard = () => {
       if (defRes.success) setDeferralInfo(defRes);
       if (donRes.success) setVerifiedDonations(donRes.donations || []);
       if (badgeRes.success) setBadges(badgeRes.badges || []);
+      setRequestError('');
     } catch (err) {
-      console.error('Failed to load donor dashboard data', err);
+      setRequestError(err.response?.data?.message || 'Could not load donation requests.');
     } finally {
       setLoading(false);
     }
@@ -76,6 +81,12 @@ export const DonorDashboard = () => {
     loadData();
   }, [filterAllGroups]);
 
+  useEffect(() => {
+    if (!loading && linkedRequest) {
+      document.getElementById(`donation-request-${linkedRequest}`)?.scrollIntoView({ block: 'center' });
+    }
+  }, [loading, linkedRequest]);
+
   const isDeferred =
     deferralInfo?.currentDeferralStatus === 'temporarily_deferred' ||
     donorProfile?.currentDeferralStatus === 'temporarily_deferred';
@@ -83,6 +94,12 @@ export const DonorDashboard = () => {
   const requiresReview =
     deferralInfo?.currentDeferralStatus === 'requires_medical_review' ||
     donorProfile?.currentDeferralStatus === 'requires_medical_review';
+  const acceptedRequests = nearbyRequests.filter((item) => item.myResponse?.responseStatus === 'accepted');
+
+  function openQuestionnaire(requestId) {
+    setScreeningRequestId(requestId);
+    setHealthModalOpen(true);
+  }
 
   const handleToggleAvailability = async () => {
     if (!donorProfile || toggleLoading) return;
@@ -128,6 +145,7 @@ export const DonorDashboard = () => {
       if (res.success) {
         setActionSuccessMsg(`Response '${responseStatus.toUpperCase()}' successfully submitted!`);
         setResponseModalOpen(false);
+        if (responseStatus === 'accepted') openQuestionnaire(selectedRequest._id);
         loadData();
         setTimeout(() => setActionSuccessMsg(''), 5000);
       }
@@ -140,6 +158,22 @@ export const DonorDashboard = () => {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+      <section className="rounded-2xl border bg-white p-5 space-y-3">
+        <h2 className="font-bold text-slate-900">Plan a donation</h2>
+        <Link to="/camps" className="inline-block rounded-lg bg-rose-700 px-4 py-2 text-sm font-semibold text-white">Find and register for a camp</Link>
+        <div className="border-t pt-3">
+          <h3 className="text-sm font-bold">Pre-donation questionnaire</h3>
+          {requestError && <p role="alert" className="mt-2 text-sm text-rose-700">{requestError}</p>}
+          {!loading && !requestError && acceptedRequests.length === 0 && (
+            <p className="mt-1 text-sm text-slate-600">Accept a donation request below to open its questionnaire.</p>
+          )}
+          {acceptedRequests.map((item) => <div key={item._id} className="mt-2 flex flex-wrap items-center gap-3 text-sm">
+            <span>{item.hospital.name} · {item.bloodGroup} · {item.unitsRequested} units</span>
+            <button type="button" onClick={() => openQuestionnaire(item._id)}
+              className="rounded-lg border border-rose-200 px-3 py-1.5 font-semibold text-rose-700">Submit questionnaire</button>
+          </div>)}
+        </div>
+      </section>
       {/* Success Notification Banner */}
       {actionSuccessMsg && (
         <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-semibold flex items-center justify-between shadow-xs">
@@ -372,6 +406,9 @@ export const DonorDashboard = () => {
             </button>
           </div>
         </div>
+        {!loading && linkedRequest && !nearbyRequests.some((request) => request._id === linkedRequest) && (
+          <p role="status" className="text-sm text-slate-600">The linked request is no longer in your active requests.</p>
+        )}
 
         {loading ? (
           <div className="h-48 flex items-center justify-center bg-white rounded-3xl border border-slate-200">
@@ -382,6 +419,7 @@ export const DonorDashboard = () => {
             {nearbyRequests.map((req) => (
               <div
                 key={req._id}
+                id={`donation-request-${req._id}`}
                 className="bg-white rounded-3xl p-6 border border-slate-200 shadow-xs hover:shadow-md transition space-y-4 flex flex-col justify-between"
               >
                 <div className="space-y-3">
@@ -434,8 +472,8 @@ export const DonorDashboard = () => {
                 <div className="pt-3 border-t border-slate-100 space-y-2">
                   {req.myResponse?.responseStatus === 'accepted' && !isDeferred && (
                     <button type="button" className="text-xs font-bold text-rose-700"
-                      onClick={() => { setScreeningRequestId(req._id); setHealthModalOpen(true); }}>
-                      Health pre-check for this request
+                      onClick={() => openQuestionnaire(req._id)}>
+                      Submit questionnaire
                     </button>
                   )}
                   {req.myResponse && req.myResponse.responseStatus !== 'contacted' ? (
@@ -601,7 +639,7 @@ export const DonorDashboard = () => {
           </div>
 
           <div className="p-3 bg-slate-50 rounded-xl text-2xs text-slate-600 leading-relaxed">
-            By accepting, the emergency requester will be notified of your availability and contact coordination can proceed.
+            By accepting, you tell the hospital blood bank you are available. Next you can complete its questionnaire.
           </div>
 
           <div className="flex justify-end gap-2 pt-2">

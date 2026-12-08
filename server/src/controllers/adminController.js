@@ -264,7 +264,7 @@ const getAuditLogs = async (req, res, next) => {
  */
 const reviewRequest = async (req, res, next) => {
   try {
-    const { actionNote, status, isDuplicate } = req.body;
+    const { actionNote, isDuplicate } = req.body;
 
     const bloodRequest = await BloodRequest.findById(req.params.id);
     if (!bloodRequest) {
@@ -274,28 +274,20 @@ const reviewRequest = async (req, res, next) => {
       });
     }
 
-    if (status) {
-      bloodRequest.status = status;
-    }
-
-    if (actionNote) {
-      bloodRequest.description = `${bloodRequest.description || ''}\n[Admin Note]: ${actionNote}`;
-    }
-
-    if (isDuplicate) {
+    if (isDuplicate && !['fulfilled', 'cancelled'].includes(bloodRequest.status)) {
       bloodRequest.status = 'cancelled';
       bloodRequest.closureNotes = 'Flagged as duplicate request by Blood Bank Administrator';
       bloodRequest.cancelledAt = new Date();
     }
 
-    await bloodRequest.save();
+    if (bloodRequest.isModified()) await bloodRequest.save();
 
     await logAction({
       actorId: req.user.id,
       action: 'ADMIN_REVIEW_REQUEST',
       recordModel: 'BloodRequest',
       recordId: bloodRequest._id,
-      details: { actionNote, status, isDuplicate },
+      details: { actionNote, isDuplicate },
       req,
     });
 

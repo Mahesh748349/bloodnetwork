@@ -2,6 +2,7 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const DonorProfile = require('../models/DonorProfile');
 const { logAction } = require('../services/auditService');
+const { assertOrganizationActive } = require('../services/organizationService');
 
 // Helper to generate JWT token
 const generateToken = (id) => {
@@ -22,7 +23,8 @@ const register = async (req, res, next) => {
       name,
       email,
       password,
-      role = 'donor',
+      role: requestedRole = 'donor',
+      invitation,
       phone = '',
       // Donor specific fields
       bloodGroup,
@@ -53,11 +55,31 @@ const register = async (req, res, next) => {
       });
     }
 
+    let role = requestedRole;
+    let organizationId;
+    if (invitation) {
+      let invite;
+      try {
+        const secret = process.env.JWT_SECRET || 'emergency_blood_secret_key_change_in_production_2026';
+        invite = jwt.verify(invitation, secret, { audience: 'lifeflow-member-invitation' });
+      } catch {
+        return res.status(400).json({ success: false, message: 'This team invitation is invalid or has expired.' });
+      }
+      const issuer = await User.findOne({
+        _id: invite.issuerId, organizationId: invite.organizationId, role: 'hospital_admin', status: 'active',
+      });
+      if (!issuer || invite.email !== email.toLowerCase() || !['requester', 'hospital_staff'].includes(invite.role)) {
+        return res.status(403).json({ success: false, message: 'This invitation cannot be used with this email address.' });
+      }
+      const organization = await assertOrganizationActive(invite.organizationId);
+      role = invite.role;
+      organizationId = organization._id;
+    }
     const allowedRoles = ['donor', 'requester'];
     const adminInvite = process.env.ADMIN_INVITE_KEY;
     const requestedKey = req.body.adminSecretKey || req.headers['x-admin-key'];
     const isInvitedAdmin = ['admin', 'platform_admin'].includes(role) && adminInvite && requestedKey === adminInvite;
-    if (!allowedRoles.includes(role) && !isInvitedAdmin) {
+    if (!organizationId && !allowedRoles.includes(role) && !isInvitedAdmin) {
       return res.status(403).json({ success: false, message: 'Choose donor or requester for public registration.' });
     }
 
@@ -68,6 +90,7 @@ const register = async (req, res, next) => {
       password,
       role,
       phone,
+      organizationId,
     });
 
     let donorProfile = null;
@@ -102,6 +125,12 @@ const register = async (req, res, next) => {
     }
 
     const token = generateToken(user._id);
+    if (organizationId) {
+      await logAction({
+        actorId: user.id, action: 'JOIN_ORGANIZATION', recordModel: 'Organization',
+        recordId: organizationId, details: { role }, req,
+      });
+    }
 
     return res.status(201).json({
       success: true,
@@ -115,6 +144,7 @@ const register = async (req, res, next) => {
         phone: user.phone,
         status: user.status,
         organizationId: user.organizationId,
+        organization: organizationId ? { _id: organizationId, status: 'active' } : null,
       },
       donorProfile,
     });

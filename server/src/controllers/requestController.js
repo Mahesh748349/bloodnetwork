@@ -2,10 +2,10 @@ const BloodRequest = require('../models/BloodRequest');
 const DonorResponse = require('../models/DonorResponse');
 const User = require('../models/User');
 const DonorProfile = require('../models/DonorProfile');
-const Organization = require('../models/Organization');
+const BloodInventory = require('../models/BloodInventory');
 const EscalationLog = require('../models/EscalationLog');
 const { findMatchingDonors, COMPATIBILITY_MATRIX } = require('../services/matchingService');
-const { canManageRequest, assertRequestAccess, isPlatformAdmin } = require('../services/organizationService');
+const { assertRequestAccess, assertOrganizationActive, isPlatformAdmin, donorVisibleRequestStatuses } = require('../services/organizationService');
 const { sendNotification } = require('../services/notificationService');
 const { logAction } = require('../services/auditService');
 const { evaluateDonorEligibility } = require('../services/deferralService');
@@ -14,6 +14,8 @@ const { evaluateDonorEligibility } = require('../services/deferralService');
  * Valid state transitions for BloodRequest lifecycle
  */
 const VALID_TRANSITIONS = {
+  pending_review: ['open', 'stock_coordination', 'cancelled'],
+  stock_coordination: ['open', 'fulfilled', 'cancelled'],
   open: ['donors_contacted', 'awaiting_responses', 'coordination_in_progress', 'cancelled'],
   donors_contacted: ['awaiting_responses', 'coordination_in_progress', 'cancelled'],
   awaiting_responses: ['coordination_in_progress', 'cancelled'],
@@ -33,14 +35,9 @@ const createRequest = async (req, res, next) => {
       patientName,
       bloodGroup,
       unitsRequested,
-      hospitalName,
-      hospitalAddress,
-      hospitalPhone,
-      coordinates, // [longitude, latitude]
       urgency = 'high',
       requiredBy,
       description,
-      autoNotifyRadiusKm = 25,
     } = req.body;
 
     if (!bloodGroup || !unitsRequested || !requiredBy) {
@@ -54,82 +51,38 @@ const createRequest = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Choose a future deadline and a whole number of units.' });
     }
 
-    // Determine target organization and strictly bind request to the user's hospital
-    let finalOrgId = req.user.organizationId;
-    if ((req.user.role === 'admin' || req.user.role === 'platform_admin') && req.body.organizationId) {
-      finalOrgId = req.body.organizationId;
-    }
-
-    let finalHospitalName = hospitalName || 'Emergency Center';
-    let finalHospitalAddress = hospitalAddress || 'Bangalore, Karnataka';
-    let finalHospitalPhone = hospitalPhone || '';
-    let finalCoords =
-      Array.isArray(coordinates) && coordinates.length === 2
-        ? [Number(coordinates[0]), Number(coordinates[1])]
-        : [77.5946, 12.9716];
-
-    if (finalOrgId) {
-      const org = await Organization.findById(finalOrgId);
-      if (org) {
-        // Enforce authentic hospital identity from the organization record
-        finalHospitalName = org.name;
-        finalHospitalAddress =
-          org.address?.formattedAddress ||
-          `${org.name}, ${org.address?.city || 'Bangalore'}, ${org.address?.state || 'Karnataka'}`;
-        finalHospitalPhone = org.contactInformation?.phone || finalHospitalPhone;
-        if (org.location?.coordinates && org.location.coordinates.length === 2) {
-          finalCoords = org.location.coordinates;
-        }
-      }
-    }
+    const organization = await assertOrganizationActive(req.user.organizationId);
 
     const bloodRequest = await BloodRequest.create({
       requester: req.user.id,
-      organizationId: finalOrgId || null,
+      organizationId: organization._id,
       patientName: patientName || 'Emergency Patient',
       bloodGroup,
       unitsRequested: Number(unitsRequested),
       hospital: {
-        name: finalHospitalName,
-        address: finalHospitalAddress,
-        contactPhone: finalHospitalPhone,
-        location: {
-          type: 'Point',
-          coordinates: finalCoords,
-        },
+        name: organization.name,
+        address: organization.address?.formattedAddress || organization.name,
+        contactPhone: organization.contactInformation?.phone,
+        location: organization.location,
       },
       urgency,
       requiredBy: new Date(requiredBy),
       description: description || '',
-      status: 'open',
+      status: 'pending_review',
     });
-
-    // Count matching available donors initially
-    try {
-      const initialMatches = await findMatchingDonors({
-        bloodGroup,
-        coordinates: finalCoords,
-        radiusKm: Number(autoNotifyRadiusKm) || 30,
-        bloodRequestId: bloodRequest._id,
-      });
-      bloodRequest.matchedDonorsCount = initialMatches.length;
-      await bloodRequest.save();
-    } catch (e) {
-      console.warn('[Matching Init Notice]', e.message);
-    }
 
     await logAction({
       actorId: req.user.id,
       action: 'CREATE_BLOOD_REQUEST',
       recordModel: 'BloodRequest',
       recordId: bloodRequest._id,
-      details: { bloodGroup, units: unitsRequested, hospital: hospitalName, urgency },
+      details: { bloodGroup, units: unitsRequested, hospital: organization.name, urgency },
       req,
     });
 
     return res.status(201).json({
       success: true,
-      message: 'Emergency blood request created successfully',
+      message: 'Request submitted to your hospital blood bank for review.',
       bloodRequest,
     });
   } catch (error) {
@@ -178,7 +131,10 @@ const getRequests = async (req, res, next) => {
 
     const requestsQuery = BloodRequest.find(query);
     if (req.user.role === 'donor') {
+      requestsQuery.and([{ status: { $in: donorVisibleRequestStatuses } }, { requiredBy: { $gt: new Date() } }]);
       requestsQuery.select('-patientName -description -closureNotes');
+    } else if (req.user.role === 'requester') {
+      requestsQuery.and([{ requester: req.user.id }]);
     } else if (!isPlatformAdmin(req.user)) {
       const scope = [{ requester: req.user.id }];
       if (req.user.organizationId) scope.push({ organizationId: req.user.organizationId });
@@ -219,9 +175,13 @@ const getRequestById = async (req, res, next) => {
       });
     }
 
+    if (req.user.role === 'donor' && !donorVisibleRequestStatuses.includes(bloodRequest.status)) {
+      const response = await DonorResponse.exists({ bloodRequest: bloodRequest._id, donor: req.user.id });
+      if (!response) return res.status(404).json({ success: false, message: 'Blood request not found' });
+    }
     if (req.user.role !== 'donor') assertRequestAccess(req.user, bloodRequest);
     let responses = [];
-    if (canManageRequest(req.user, bloodRequest)) {
+    if (req.user.role === 'hospital_staff') {
       responses = await DonorResponse.find({ bloodRequest: bloodRequest._id })
         .populate('donor', 'name email phone')
         .populate('donorProfile', 'bloodGroup availabilityStatus verificationStatus address')
@@ -255,19 +215,7 @@ const updateRequestStatus = async (req, res, next) => {
       });
     }
 
-    // Authorization check - tenant isolation
-    const isOwner = bloodRequest.requester.toString() === req.user.id;
-    const isOrgStaff =
-      bloodRequest.organizationId &&
-      req.user.organizationId &&
-      bloodRequest.organizationId.toString() === req.user.organizationId.toString();
-    const isPlatformAdmin = req.user.role === 'admin' || req.user.role === 'platform_admin';
-    if (!isOwner && !isOrgStaff && !isPlatformAdmin) {
-      return res.status(403).json({
-        success: false,
-        message: 'Not authorized to update status of this request for another organization',
-      });
-    }
+    assertRequestAccess(req.user, bloodRequest);
 
     const currentStatus = bloodRequest.status;
     const allowedTransitions = VALID_TRANSITIONS[currentStatus] || [];
@@ -279,18 +227,27 @@ const updateRequestStatus = async (req, res, next) => {
       });
     }
 
-    bloodRequest.status = status;
-    if (closureNotes) {
-      bloodRequest.closureNotes = closureNotes;
+    if (status === 'open' && bloodRequest.requiredBy <= new Date()) {
+      return res.status(400).json({ success: false, message: 'This request deadline has passed.' });
     }
-
-    if (status === 'fulfilled') {
-      bloodRequest.fulfilledAt = new Date();
-    } else if (status === 'cancelled') {
-      bloodRequest.cancelledAt = new Date();
+    if (status === 'stock_coordination') {
+      const available = await BloodInventory.countAvailableUnits(bloodRequest.organizationId, bloodRequest.bloodGroup);
+      if (available < bloodRequest.unitsRequested) {
+        return res.status(409).json({ success: false, message: 'There is insufficient local stock for this request.' });
+      }
     }
-
-    await bloodRequest.save();
+    const changes = { status };
+    if (closureNotes) changes.closureNotes = closureNotes;
+    if (status === 'fulfilled') changes.fulfilledAt = new Date();
+    if (status === 'cancelled') changes.cancelledAt = new Date();
+    const updatedRequest = await BloodRequest.findOneAndUpdate(
+      { _id: bloodRequest._id, status: currentStatus },
+      changes,
+      { returnDocument: 'after', runValidators: true }
+    );
+    if (!updatedRequest) {
+      return res.status(409).json({ success: false, message: 'The request changed. Refresh and try again.' });
+    }
 
     await logAction({
       actorId: req.user.id,
@@ -304,7 +261,7 @@ const updateRequestStatus = async (req, res, next) => {
     return res.status(200).json({
       success: true,
       message: `Request status transitioned to ${status}`,
-      bloodRequest,
+      bloodRequest: updatedRequest,
     });
   } catch (error) {
     next(error);
@@ -390,7 +347,7 @@ const contactMatchedDonors = async (req, res, next) => {
     }
 
     assertRequestAccess(req.user, bloodRequest);
-    if (['fulfilled', 'cancelled'].includes(bloodRequest.status) || bloodRequest.requiredBy <= new Date()) {
+    if (!donorVisibleRequestStatuses.includes(bloodRequest.status) || bloodRequest.requiredBy <= new Date()) {
       return res.status(400).json({
         success: false,
         message: 'Donor invitations require an active request with a future deadline.',
@@ -520,7 +477,7 @@ const sosEmergencyBroadcast = async (req, res, next) => {
       });
     }
 
-    if (['fulfilled', 'cancelled'].includes(bloodRequest.status)) {
+    if (!donorVisibleRequestStatuses.includes(bloodRequest.status) || bloodRequest.requiredBy <= new Date()) {
       return res.status(400).json({
         success: false,
         message: `Cannot trigger SOS broadcast on a ${bloodRequest.status} request.`,
@@ -632,7 +589,7 @@ const escalateRequest = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Blood request not found' });
     }
 
-    if (['fulfilled', 'cancelled'].includes(bloodRequest.status)) {
+    if (!donorVisibleRequestStatuses.includes(bloodRequest.status) || bloodRequest.requiredBy <= new Date()) {
       return res.status(400).json({
         success: false,
         message: `Cannot escalate a ${bloodRequest.status} request.`,
