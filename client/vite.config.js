@@ -3,15 +3,16 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [react(), tailwindcss()],
   server: {
-    port: 5173,
+    port: mode === 'demo' ? 5174 : 5173,
+    strictPort: mode === 'demo',
     proxy: {
       '/api': {
-        target: 'http://localhost:5000',
+        target: mode === 'demo' ? 'http://localhost:5001' : 'http://localhost:5000',
         changeOrigin: true,
       },
     },
   },
-});
+}));

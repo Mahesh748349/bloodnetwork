@@ -5,6 +5,9 @@
   "scripts": {
     "dev:server": "node --watch server/src/server.js",
     "dev:client": "npm --prefix client run dev",
+    "demo:seed": "node server/src/utils/seedDemo.js",
+    "demo:server": "node server/src/server.js --demo",
+    "demo:client": "npm --prefix client run dev -- --mode demo",
     "seed": "node server/src/utils/seed.js",
     "import:dataset": "node server/src/utils/importRealDataset.js",
     "test:server": "node server/tests/run-tests.js",

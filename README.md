@@ -287,6 +287,63 @@ Import `postman_collection.json` located in the root repository directly into Po
 
 ---
 
+## Local demo database and role walkthrough
+
+With MongoDB running locally and dependencies installed, run `npm run demo:seed` from the project root. Then run `npm run demo:server` and `npm run demo:client` in separate terminals and open [LifeFlow Demo](http://localhost:5174). The API uses port 5001 and the separate local MongoDB database `lifeflow_demo`. All people, hospital affiliations, stock, and patient cases are fictional. Outreach appears in LifeFlow Notifications.
+
+Running the ordinary demo seed again adds missing fixtures and preserves changes made during the demo. To start over, stop the demo API and run `npm run demo:seed -- --reset`. This clears all records in `lifeflow_demo` and creates fresh request deadlines, expiry dates, and camp dates. Start the demo API again and sign in.
+
+### Demo accounts
+
+Select a role under **Quick Fill Demo Credentials** on [Demo Login](http://localhost:5174/login), then click **Sign In**. All of these local demo accounts use `LifeFlowDemo123!`.
+
+| Role | Email | Organization |
+| --- | --- | --- |
+| Donor | `donor.near@example.com` | Donor network |
+| Requester | `requester@example.com` | LifeFlow Central Demo Hospital |
+| Hospital Staff | `hospital.staff@example.com` | LifeFlow East Demo Hospital |
+| Hospital Admin | `hospital.admin@example.com` | LifeFlow Central Demo Hospital |
+| Admin | `admin@example.com` | Platform-wide |
+| Platform Admin | `platform.admin@example.com` | Platform-wide |
+
+Use `donor.deferred@example.com` to show the donor dashboard for someone with an active deferral. The account represents a synthetic donation recorded at East, and the deferral also applies to matching at Central.
+
+### Show radius matching
+
+1. Sign in as **Requester**. Open **Match Donors**, select **Central Bangalore**, choose **O+**, and leave compatible groups off.
+2. Move the **Search Radius** slider through the values below. The list refreshes with the nearest matches first.
+
+| Radius | Expected donors |
+| --- | --- |
+| 5 km | Near (3 km) |
+| 15 km | Near (3 km), Mid (12 km) |
+| 40 km | Near, Mid, Far (32 km) |
+| 75 or 100 km | Near, Mid, Far, Outer (68 km) |
+
+At 15 km, enable compatible donors to add **Demo Donor Compatible (O−)** at 7 km. The unavailable donor at 2 km and the deferred donor at 4 km are excluded. The outside donor is 110 km from the center, beyond the slider's 100 km maximum.
+
+3. Go to **My Requests**, find **Demo Radius Case**, and click **Manage & Match**. It requests five O+ units. Use **Contact All** to invite additional matched donors. **Demo Donor Near** already has a seeded invitation.
+4. Switch to **Donor (O+)**, open **Notifications** to see the invitation, then go to **Donor Dashboard**. On the Central hospital's five-unit request, click **I Can Donate** and confirm. The donor can also decline or, after accepting, submit **Health pre-check for this request**.
+5. Switch back to **Requester**. Open **Demo Radius Case** to see the response, review the seeded questionnaire, and move the request to **Coordination In Progress**. From there, use **Mark Fulfilled & Transfused** when you want to demonstrate closing the fictional case.
+
+### Show inventory
+
+1. As **Requester**, open **Inventory**. Central has **2 available O+ whole-blood units**, **12 available A+ whole-blood units**, and **0 available AB− units**. The five-unit O+ case has a **three-unit shortfall** at Central. The stock-check endpoint, `POST /api/inventory/check-request`, returns these figures for `{"bloodGroup":"O+","unitsRequested":5,"componentType":"whole_blood"}`.
+2. Filter the batch table to **O+** and **All Statuses**. The four reserved and three expired O+ units appear in the batch list. Available totals include the two available units. The inventory also includes red cells, platelets, plasma, cryoprecipitate, and a discarded batch.
+3. As **Hospital Staff**, open **Inventory** to see East's **9 available O+ whole-blood units**. Use **Add Inventory Unit** to register a batch.
+4. As **Hospital Admin**, use **Edit batch** to change the available units or status at Central. As either platform-wide admin, use the **Hospital** selector to compare Central, East, and the demo blood bank.
+
+### What each role can do
+
+| Role | Supported operations and where to try them |
+| --- | --- |
+| **Donor** | In **Donor Dashboard** and **Profile**, update your profile and availability, see matching requests, respond, submit a questionnaire, and view donation history, badges, and current deferral. In **Camps**, register or cancel a registration. In **Notifications**, read invitations and updates. |
+| **Requester** | At Central, use **New Emergency Request**, **Match Donors**, and **My Requests** to create and manage requests, invite donors, view responses, review questionnaires, escalate or broadcast an SOS, and coordinate, fulfil, or cancel requests. Under **Recorded Donations & Events**, record or verify a donation. Under **Inventory**, view stock and low-stock alerts, filter batches, and add units. The API also supports checking stock for a request, looking up donor eligibility, and submitting an organization for approval. |
+| **Hospital Staff** | At East, use the same request, matching, screening, donation-recording, and inventory-add workflows. Open **Demo East Case** under **My Requests**. Stock checks, donor eligibility lookup, and shortage alerts are available through the API. Batch editing and camp management are administrator operations. |
+| **Hospital Admin** | At Central, perform the hospital staff workflows, edit inventory batches, and create camps or change their status. The API also supports updating the affiliated organization, submitting an organization for approval, viewing organization and network analytics, and creating or reviewing deferrals. |
+| **Admin** | This account has platform-wide administrator permissions. In **Admin Control**, use **Dashboard Analytics**, **Hospitals & Blood Banks**, **Medical Deferral Rules**, **Donor Verification Queue**, and **Audit Trail**. Try verifying **Demo Donor Pending Review**. The role can also manage requests, donations, inventory, and camps across organizations. |
+| **Platform Admin** | Uses the same permissions and screens as **Admin**. Try approving **LifeFlow Demo Clinic (Pending)** under **Hospitals & Blood Banks**, managing donor deferrals, or checking stock across organizations. The API provides the network inventory summary and administrative request review. |
+
 ## 8. Deployment Instructions
 
 ### Database (MongoDB Atlas)

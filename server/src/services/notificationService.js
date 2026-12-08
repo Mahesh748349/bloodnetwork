@@ -58,8 +58,11 @@ const sendNotification = async ({
   type,
   channel = 'both',
 }) => {
+  const inAppOnly = process.env.LIFEFLOW_IN_APP_ONLY === 'true';
+  if (inAppOnly) channel = 'in_app';
+
   let deliveryStatus = 'delivered';
-  let emailSentTo = recipientEmail || '';
+  let emailSentTo = inAppOnly ? '' : recipientEmail || '';
 
   // 1. Create in-app notification in DB
   let notificationDoc;
@@ -71,7 +74,7 @@ const sendNotification = async ({
       message,
       type,
       channel,
-      deliveryStatus: 'pending',
+      deliveryStatus: inAppOnly ? 'delivered' : 'pending',
       emailSentTo,
     });
   } catch (dbErr) {

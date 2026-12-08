@@ -3,6 +3,22 @@ import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth, getDashboardPath } from '../context/AuthContext';
 import { Droplet, Lock, Mail, AlertCircle, ArrowRight } from 'lucide-react';
 
+const demoAccounts = import.meta.env.MODE === 'demo'
+  ? [
+      ['Donor (O+)', 'donor.near@example.com'],
+      ['Deferred Donor', 'donor.deferred@example.com'],
+      ['Requester', 'requester@example.com'],
+      ['Hospital Staff', 'hospital.staff@example.com'],
+      ['Hospital Admin', 'hospital.admin@example.com'],
+      ['Admin', 'admin@example.com'],
+      ['Platform Admin', 'platform.admin@example.com'],
+    ].map(([label, email]) => [label, email, 'LifeFlowDemo123!'])
+  : [
+      ['Donor (O+)', 'rahul.verma@example.com', 'donor123'],
+      ['Requester', 'dr.sharma@citycare.org', 'requester123'],
+      ['Admin', 'admin@bloodnetwork.org', 'admin123'],
+    ];
+
 export const LoginPage = () => {
   const { login } = useAuth();
   const navigate = useNavigate();
@@ -116,28 +132,17 @@ export const LoginPage = () => {
           <div className="text-3xs uppercase font-bold text-slate-600 tracking-wider mb-2 text-center">
             Quick Fill Demo Credentials
           </div>
-          <div className="grid grid-cols-3 gap-2">
-            <button
-              type="button"
-              onClick={() => fillDemoAccount('rahul.verma@example.com', 'donor123')}
-              className="py-1.5 px-2 bg-slate-50 hover:bg-rose-50 hover:text-rose-700 text-slate-700 rounded-lg text-xs font-semibold border border-slate-200 transition text-center"
-            >
-              Donor (O+)
-            </button>
-            <button
-              type="button"
-              onClick={() => fillDemoAccount('dr.sharma@citycare.org', 'requester123')}
-              className="py-1.5 px-2 bg-slate-50 hover:bg-blue-50 hover:text-blue-700 text-slate-700 rounded-lg text-xs font-semibold border border-slate-200 transition text-center"
-            >
-              Requester
-            </button>
-            <button
-              type="button"
-              onClick={() => fillDemoAccount('admin@bloodnetwork.org', 'admin123')}
-              className="py-1.5 px-2 bg-slate-50 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 rounded-lg text-xs font-semibold border border-slate-200 transition text-center"
-            >
-              Admin
-            </button>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {demoAccounts.map(([label, demoEmail, demoPassword]) => (
+              <button
+                key={demoEmail}
+                type="button"
+                onClick={() => fillDemoAccount(demoEmail, demoPassword)}
+                className="py-1.5 px-2 bg-slate-50 hover:bg-rose-50 hover:text-rose-700 text-slate-700 rounded-lg text-xs font-semibold border border-slate-200 transition text-center"
+              >
+                {label}
+              </button>
+            ))}
           </div>
         </div>
 

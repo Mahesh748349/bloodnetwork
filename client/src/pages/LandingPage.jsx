@@ -137,6 +137,15 @@ export const LandingPage = () => {
 
             {/* Quick Demo Login Widget for Reviewers & Evaluators */}
             <div className="lg:col-span-5">
+              {import.meta.env.MODE === 'demo' ? (
+                <div className="bg-white rounded-2xl shadow-xl border border-slate-200 p-6 space-y-4">
+                  <h2 className="text-base font-bold text-slate-900">LifeFlow Demo</h2>
+                  <p className="text-sm text-slate-600">Explore donor matching, hospital inventory, and admin controls with fictional records.</p>
+                  <Link to="/login" className="inline-flex items-center gap-2 text-sm font-bold text-rose-700 hover:text-rose-900">
+                    Choose a demo role <ArrowRight className="w-4 h-4" />
+                  </Link>
+                </div>
+              ) : (
               <div className="bg-white rounded-2xl shadow-xl border border-slate-200 p-6 space-y-5">
                 <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                   <div>
@@ -211,6 +220,7 @@ export const LandingPage = () => {
                   Or register a custom account with your own location coordinates.
                 </div>
               </div>
+              )}
             </div>
           </div>
         </div>
